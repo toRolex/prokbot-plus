@@ -4,6 +4,11 @@
 
 Versions start at ProkBot Plus 1.0.0; upstream ProkBot releases are listed at the end. Full notes for each version are in its [release](https://github.com/ferretgeek/prokbot-plus/releases) and the commit history.
 
+## 未发布 / Unreleased
+
+- Host 管理页可将手动添加的远端 MCP 连接器限制给指定 Bot。其他 Bot 不会看到它的工具、状态或指令，也不能调用它。默认仍对全部 Bot 开放，不需要更新客户端。
+- Host admins can restrict a manually added remote MCP connector to specific Bots. Other Bots cannot see its tools, status or instructions, or call its tools. Existing connectors remain available to all Bots by default. No client update is required.
+
 ## ProkBot Plus 1.26.1 (2026-12-07)
 
 修复 1.26.0 远端 MCP 动态客户端注册（DCR）的一个刷新问题，并收紧两处地址检查。只有 Host 需要更新，要重新构建镜像；各客户端与 1.25.6 相同。改动通过了单元测试（本机模拟的授权服务），自动探测对 Host 文档里列出的真实服务重新跑过，结果和 1.26.0 完全一样；还没有在运行中的 Host 上用真实服务走过完整的授权和刷新流程。Fixes a token refresh problem with remote MCP Dynamic Client Registration (DCR) from 1.26.0 and tightens two address checks. Only the Host needs updating, and its image has to be rebuilt; every client is the same as 1.25.6. The changes passed unit tests against a local mock authorization server, and auto-probing was run again against the real services listed in the Host README with the same results as 1.26.0; the full authorization and refresh flow has not yet been tried with a real service on a running Host.
