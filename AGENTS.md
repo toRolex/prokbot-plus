@@ -3,6 +3,7 @@
 本仓库是 `toRolex/prokbot-plus`（个人独立维护的非商业 fork），派生自 ProkBot Plus（https://github.com/ferretgeek/prokbot-plus ），其上游为 ProkBot（https://gitee.com/ahaduoduoduo/ProkBot ，基于提交 `3e9fe8c`）。
 
 - **远端与 PR 目标**：`origin` 指向 `toRolex/prokbot-plus`（默认推送与 `gh pr` 目标）；`upstream` 指向 `ferretgeek/prokbot-plus`（只读参考，`pushurl = no_push`）。**禁止向 `upstream` 推送或创建 PR。**
+- **主干保护（PR-only）**：`main` 分支已启用 GitHub Ruleset 保护（禁止直推、强推与删除，要求通过 PR 且四项 CI 检查全绿后合并）。所有改动一律从特性分支提交并走 PR 合入 `main`，**不要在本地 `main` 上直接提交**。
 - **TypeScript 源码树**：运行时、管理服务端、客户端桥接与补丁工具源码位于 `src/`（严格模式 TS），通过 `pnpm build:ts` 生成交付的 `.mjs`/`.js` 产物，CI 通过 `pnpm typecheck`、`pnpm lint:ts`、`pnpm check:generated` 校验一致性。不要手改 `.gitattributes` 标记为 `linguist-generated=true` 的生成文件。
 
 它做的事：

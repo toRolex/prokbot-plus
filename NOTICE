@@ -892,6 +892,10 @@ Modifications made in ProkBot Plus (2026-11-07 to 2026-12-13)
     - host/release/data_init.py uses a directory descriptor for ownership
       and mode changes on Linux builds without no-follow chmod support.
 
+45. Local web client verification.
+    - .agents/skills/verify-prokbot-plus/ documents browser journeys and
+      runs the existing Playwright flows against a disposable Host.
+
 Upstream ProkBot changes incorporated
 -------------------------------------
 
