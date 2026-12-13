@@ -136,8 +136,8 @@ export function render(text: string, lang: string, data: Awaited<ReturnType<type
       `| Web client (browser, unofficial) | Nothing to install | Interface taken from the Windows **${android.desktopVersion}** installer${androidNeeds}, built once and uploaded to your Host |`,
     zh ? `| Linux 服务端 | 不适用 | Host \`${host}\`；Bot 的电脑 \`${box}\`（x86_64） |` :
       `| Linux server | n/a | Host \`${host}\`; Bot computer \`${box}\` (x86_64) |`, '',
-    zh ? 'ProkBot Plus 自己的版本号见[最新发布](https://github.com/ferretgeek/prokbot-plus/releases/latest)；上游 ProkBot 基线是 `3e9fe8c`。' :
-      'ProkBot Plus has its own version numbers; see the [latest release](https://github.com/ferretgeek/prokbot-plus/releases/latest). The upstream ProkBot baseline is `3e9fe8c`.'].join('\n');
+    zh ? 'ProkBot Plus 自己的版本号见[最新发布](https://github.com/toRolex/prokbot-plus/releases/latest)；上游 ProkBot 基线是 `3e9fe8c`。' :
+      'ProkBot Plus has its own version numbers; see the [latest release](https://github.com/toRolex/prokbot-plus/releases/latest). The upstream ProkBot baseline is `3e9fe8c`.'].join('\n');
   return block(block(text,'client-badges',badges),'client-versions',table);
 }
 
