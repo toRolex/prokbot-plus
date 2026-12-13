@@ -64,6 +64,7 @@ test('silent ending detection, bookkeeping/background-Task exclusions, and visib
     multi, [...multi, assistant({ type: 'reasoning', text: 'Done.' })], [...multi, assistant({ type: 'text', text: 'Done.' })],
     history('Fix.', toolResult('BoxRead', 'r1'), send(), shell()), history('Run.', [send(), mcp()]),
     history('Work.', send(), shell(), failedSend('s2')), [...multi, early, { role: 'assistant', content: '' }],
+    history('Work.', send(), shell(), failedSend(7)),
     history('Logs.', send(), toolResult('Shell', 'sh-1'), update()),
     history('Report.', send(), taskRes('t1', 'This is the output of the subagent:\n\nDone.', { spotlight: true })),
     history('Report.', send(), taskRes('t1', 'dispatched')),
@@ -79,6 +80,7 @@ test('silent ending detection, bookkeeping/background-Task exclusions, and visib
   for (const messages of [
     [...history('Create.', mcp(), send()), assistant({ type: 'text', text: 'Done.' })],
     history('Report.', send(), bgTask()), history('Report.', [send(), bgTask()]),
+    history('Report.', send(), bgTask(0)),
     history('Report.', send(), taskRes('t1', 'The user manually backgrounded the subagent. It is still running.')),
     history('Report.', send(), taskRes('t1', BG_NOTICE, { spotlight: true })),
   ]) assert.equal(detectSilentToolCallEnding(messages), false);
@@ -487,20 +489,29 @@ test('withBufferedToolStreamProgress enforces throttling, guardrails, compat sha
     assert.equal(wd.resets, expected, turn);
   }
 
-  // Compat shapes (numeric Chat ID, reused Anthropic index) & incomplete/malformed/unidentified frame rejections.
   const runCompat = async (format, evs) => {
     const { result, watchdog } = await frameStream(t, format, `compat-${format}`, evs);
     return { calls: (await collectCalls(result)).map(c => [c.toolCallId, c.args]), resets: watchdog.resets };
   };
-  assert.deepEqual(await runCompat('openai', chatSeq(
-    chatTool(0, raw.slice(0, 10), { id: 7, name: 'SendToUser' }), chatTool(0, raw.slice(10)),
-  )), { calls: [['7', args]], resets: 2 });
+  const respFc = (idx, id, item) => respAdded(idx, id, { name: 'SendToUser', arguments: '', ...item });
+  for (const numericId of [7, 0]) {
+    assert.deepEqual(await runCompat('openai', chatSeq(
+      chatTool(0, raw.slice(0, 10), { id: numericId, name: 'SendToUser' }), chatTool(0, raw.slice(10)),
+    )), { calls: [[String(numericId), args]], resets: 2 }, `openai-${numericId}`);
+    assert.deepEqual(await runCompat('openai-responses', [
+      respCreated(`rn-${numericId}`), respFc(0, `fc_${numericId}`, { call_id: numericId }),
+      respDelta(0, `fc_${numericId}`, raw.slice(0, 10)), respDelta(0, `fc_${numericId}`, raw.slice(10)),
+      respDone(`rn-${numericId}`),
+    ]), { calls: [[String(numericId), args]], resets: 2 }, `responses-${numericId}`);
+    assert.deepEqual(await runCompat('anthropic', anthSeq(
+      anthTool(0, numericId), anthDelta(0, raw.slice(0, 10)), anthDelta(0, raw.slice(10)),
+    )), { calls: [[String(numericId), args]], resets: 2 }, `anthropic-${numericId}`);
+  }
   assert.deepEqual(await runCompat('anthropic', anthSeq(
     anthBlock(0, { type: 'text', text: '' }), { type: 'content_block_stop', index: 0 },
     anthTool(0, 'anth-reuse'), anthDelta(0, raw),
   )), { calls: [['anth-reuse', args]], resets: 1 });
 
-  const respFc = (idx, id, item) => respAdded(idx, id, { name: 'SendToUser', arguments: '', ...item });
   const rejections = [
     ['openai-responses', 'inc', [respCreated('inc'), respFc(0, 'fc_i', { call_id: 'inc' }),
       respDelta(0, 'fc_i', '{"type":"text","content":"cut'),
@@ -508,6 +519,17 @@ test('withBufferedToolStreamProgress enforces throttling, guardrails, compat sha
         incomplete_details: { reason: 'max_output_tokens' } } }], { code: 'length' }, 1],
     ['openai-responses', 'conflict', [respCreated('c'), respDelta(0, 'fc_c', '{"type":"text",'),
       respFc(0, 'fc_c', { call_id: 'c', arguments: '{"type":"image",' }), respDone('c')], /Conflicting model tool arguments/],
+    ['openai-responses', 'zero-conflict', [respCreated('zc'), respFc(0, 'fc_z', { call_id: 0, arguments: '{}' }),
+      { type: 'response.output_item.done', output_index: 0, item: { type: 'function_call', id: 'fc_z', call_id: 1, name: 'SendToUser', arguments: '{}', status: 'completed' } },
+      respDone('zc')], /Conflicting model tool call identity/],
+    ['openai-responses', 'dup-num-str', [respCreated('dn'),
+      respFc(0, 'fc_a', { call_id: 7, arguments: raw }), respFc(1, 'fc_b', { call_id: '7', arguments: raw }),
+      respDone('dn')], /Duplicate model tool call ID/],
+    ['openai-responses', 'bad-id-obj', [respCreated('bo'), respFc(0, 'fc_o', { call_id: {}, arguments: raw }),
+      respDone('bo')], /Invalid model tool call ID/, 0],
+    ['openai-responses', 'done-bad-id-obj', [respCreated('db'), respFc(0, 'fc_d', { call_id: 'abc', arguments: raw }),
+      { type: 'response.output_item.done', output_index: 0, item: { type: 'function_call', id: 'fc_d', call_id: {}, name: 'SendToUser', arguments: raw, status: 'completed' } },
+      respDone('db')], /Invalid model tool call ID/],
     ['anthropic', 'anth-dup', [anthStart(), anthTool(0, 'a1', { '': '' }), anthTool(0, 'a1', { a: ' ' })],
       /Duplicate model content block/, 0],
     ['anthropic', 'anth-noid', anthSeq(anthTool(0, '', { k: 'v' }), anthDelta(0, '{"type":"text"}')),

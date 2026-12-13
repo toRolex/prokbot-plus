@@ -1,6 +1,6 @@
 // OpenAI Chat Completions format (OpenAI and compatible services such as DeepSeek).
 import type { Message, Part, Tool, ToolCall, ModelTurn } from './model-common.mjs';
-import { fileKind, fileText, isObject, hasBufferedToolProgress, mediaUrl, messageParts, ModelRequestError, parseEvent,
+import { fileKind, fileText, isObject, hasBufferedToolProgress, mediaUrl, messageParts, ModelRequestError, normalizeToolCallId, parseEvent,
   parseToolArguments, postWithFallback, providerError, readSse, reasoningOrigin, reasoningProviderOptions, rejectedOption, streamToolCalls,
   textValue, toolSchema, unsupportedFileNote, validFunctionName } from './model-common.mjs';
 
@@ -41,8 +41,8 @@ function contentPart(part: Part, role: string) {
 type ChatImage = { type: 'image_url'; image_url: { url: string } };
 type ChatMessage = {
   role: string; content: string | null | ReturnType<typeof contentPart>[];
-  tool_call_id?: string | number;
-  tool_calls?: { id: string | number; type: string; function: { name: string; arguments: string } }[];
+  tool_call_id?: string;
+  tool_calls?: { id: string; type: string; function: { name: string; arguments: string } }[];
   reasoning_content?: string;
 };
 
@@ -184,8 +184,8 @@ export async function* chatTurn(context: ModelTurn) {
       const index = part.index ?? 0;
       if (typeof index !== 'number' && typeof index !== 'string') throw new ModelRequestError('Invalid model tool index');
       const call = toolCalls.get(index) ?? { id: '', name: '', arguments: '' };
-      // Some compatible services number call IDs; keep accepting them as text.
-      if (typeof part.id === 'string' ? part.id : Number.isFinite(part.id)) call.id += String(part.id);
+      const idChunk = normalizeToolCallId(part.id);
+      if (idChunk) call.id += idChunk;
       const fn = isObject(part.function) ? part.function : undefined;
       if (typeof fn?.name === 'string' && fn.name) call.name += fn.name;
       if (fn?.arguments != null) {
