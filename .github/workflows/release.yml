@@ -20,13 +20,16 @@ on:
         required: false
 
 concurrency:
-  group: prokbot-release
+  group: release-${{ (github.event_name == 'schedule' || inputs.channel == 'nightly' || inputs.channel == 'preview') && 'nightly' || 'stable' }}
   cancel-in-progress: false
   queue: max
 
 permissions:
   contents: read
   actions: read
+
+env:
+  PUSHED_REF: refs/remotes/origin/${{ inputs.channel == 'preview' && github.ref_name || 'main' }}
 
 jobs:
   plan:
@@ -75,7 +78,7 @@ jobs:
         env:
           SHA: ${{ needs.plan.outputs.sha }}
         run: |
-          uv run --no-project --python 3.12 python -B ci/release-packages.py --commit "$SHA" --output "$RUNNER_TEMP/packages" --helper-sums ci/release-helpers.sha256
+          uv run --no-project --python 3.12 python -B ci/release-packages.py --pushed-ref "$PUSHED_REF" --commit "$SHA" --output "$RUNNER_TEMP/packages" --helper-sums ci/release-helpers.sha256
           uv run --no-project --python 3.12 python -B ci/test-release-bundles.py "$RUNNER_TEMP/packages"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -97,7 +100,13 @@ jobs:
           enable-cache: false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
+          ref: main
+          path: policy
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
           ref: ${{ needs.plan.outputs.sha }}
+          path: candidate
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
@@ -107,7 +116,7 @@ jobs:
       - name: Reproduce archives before upload
         env:
           SHA: ${{ needs.plan.outputs.sha }}
-        run: uv run --no-project --python 3.12 python -B ci/release-packages.py --commit "$SHA" --output "$RUNNER_TEMP/packages" --verify-only --helper-sums ci/release-helpers.sha256
+        run: uv run --no-project --python 3.12 python -I -B policy/ci/release-packages.py --repo candidate --pushed-ref "$PUSHED_REF" --commit "$SHA" --output "$RUNNER_TEMP/packages" --verify-only --helper-sums policy/ci/release-helpers.sha256
       - name: Match the Nightly manifest before promotion
         if: needs.plan.outputs.manifest != ''
         env:
@@ -119,13 +128,14 @@ jobs:
           CHANNEL: ${{ needs.plan.outputs.channel }}
           TAG: ${{ needs.plan.outputs.tag }}
           SHA: ${{ needs.plan.outputs.sha }}
-        run: uv run --no-project --python 3.12 python -B ci/release.py publish "$RUNNER_TEMP/packages"
+        working-directory: candidate
+        run: uv run --no-config --no-project --python 3.12 python -I -B ../policy/ci/release.py publish "$RUNNER_TEMP/packages"
 
   feed:
     needs: [plan, publish]
     if: >-
-      !cancelled() && needs.plan.result == 'success' &&
-      (github.event_name == 'schedule' || needs.plan.outputs.channel == 'nightly')
+      !cancelled() && github.repository == 'toRolex/prokbot-plus' &&
+      ((github.event_name == 'schedule' && vars.PAUSE_NIGHTLY != 'true') || needs.plan.outputs.channel == 'nightly')
     runs-on: ubuntu-24.04
     permissions:
       contents: write

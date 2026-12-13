@@ -1,4 +1,7 @@
+from datetime import datetime, timezone
 import hashlib
+import io
+from urllib.error import HTTPError
 import os
 from pathlib import Path
 import tempfile
@@ -9,7 +12,8 @@ import release
 
 MAIN = 'refs/heads/main'
 TAG = 'v0.1.0-nightly.20261213.9'
-HISTORY = {TAG: {'prerelease': True}, 'update-feed': {'prerelease': True}}
+PUBLISHED = dict(prerelease=True, draft=False, published_at='2026-12-13T00:00:00Z')
+HISTORY = {TAG: PUBLISHED, 'update-feed': {'prerelease': True}}
 
 
 def dispatch(channel, history=HISTORY, override=''):
@@ -17,6 +21,64 @@ def dispatch(channel, history=HISTORY, override=''):
 
 
 class Channels(unittest.TestCase):
+    @patch('release.tag_sha', return_value='base')
+    @patch('release.run', return_value='base')
+    def test_six_hour_boundary_and_recent_older_retry(self, run, resolve):
+        now = datetime(2026, 12, 13, 6, tzinfo=timezone.utc)
+        self.assertTrue(release.scheduled_due({}, 'new', now))
+        self.assertTrue(release.scheduled_due(HISTORY, 'new', now))
+        self.assertFalse(release.scheduled_due(HISTORY, 'new', now.replace(hour=5, minute=59, second=59)))
+        retry = dict(PUBLISHED, published_at='2026-12-13T05:30:00Z')
+        history = {**HISTORY, 'v0.0.9-nightly.20261212.8': retry}
+        self.assertFalse(release.scheduled_due(history, 'new', now))
+        retry['draft'] = True
+        self.assertTrue(release.scheduled_due(history, 'new', now))
+        self.assertFalse(release.scheduled_due(HISTORY, 'base', now))
+        run.return_value = 'other'
+        self.assertFalse(release.scheduled_due(HISTORY, 'behind-or-diverged', now))
+
+    def test_manual_nightly_and_feature_preview(self):
+        with patch('release.scheduled_due', side_effect=AssertionError):
+            self.assertEqual(dispatch('nightly').channel, 'nightly')
+        args = (HISTORY, 'workflow_dispatch', 'refs/heads/fix', 'branch-sha')
+        preview = release.select(*args, 'preview', '', '20261214', 11)
+        self.assertEqual(preview, release.Plan('preview', 'v0.1.0-preview.20261214.11', 'branch-sha'))
+        for channel in ('nightly', 'stable'):
+            with self.assertRaises(ValueError):
+                release.select(*args, channel, '', '20261214', 11)
+
+    @patch('release.tag_sha', return_value='highest')
+    def test_version_and_run_order_are_independent(self, resolve):
+        tag = 'nightly-v0.2.0-nightly.20261212.7'
+        history = {**HISTORY, tag: PUBLISHED, 'v1.0.0-nightly.20261214.20': dict(PUBLISHED, draft=True)}
+        self.assertEqual(dispatch('stable', history).tag, 'v0.2.0')
+        resolve.assert_called_with(tag)
+        for old in ('v0.1.0-nightly.20261214.15', 'v0.2.0-nightly.20261214.8'):
+            with self.assertRaises(ValueError):
+                release.check_nightly_order(history, old)
+        release.check_nightly_order(history, 'v0.2.0-nightly.20261214.12')
+
+    @patch('release.time.sleep')
+    @patch('release.urlopen')
+    def test_public_pointer_read_and_repair(self, fetch, sleep):
+        fetch.side_effect = [HTTPError('url', 404, '', {}, None)]
+        self.assertIsNone(release.read_pointer())
+        fetch.side_effect = [OSError(), io.BytesIO(b'{}'), io.BytesIO(b'{"tag_name":"fixed"}')]
+        self.assertEqual(release.read_pointer('fixed'), 'fixed')
+        fetch.side_effect = [io.BytesIO(b'{}') for _ in range(3)]
+        with self.assertRaises(ValueError):
+            release.read_pointer('fixed')
+
+    @patch('release.releases', return_value=HISTORY)
+    @patch('release.check_atom')
+    @patch('release.time.sleep')
+    @patch('release.urlopen', side_effect=OSError)
+    @patch('release.run')
+    def test_failed_pointer_read_never_triggers_upload(self, run, *_):
+        with self.assertRaises(OSError):
+            release.feed()
+        run.assert_not_called()
+
     def test_preview_and_patch(self):
         self.assertEqual(dispatch('preview', {}).tag, 'v0.1.0-preview.20261214.10')
         history = {'v0.1.9': {'prerelease': False}, 'v0.1.10': {'prerelease': False}}
@@ -24,7 +86,7 @@ class Channels(unittest.TestCase):
 
     @patch('release.tag_sha', return_value='published')
     def test_promote_latest_even_when_main_advanced(self, _):
-        history = {**HISTORY, 'v0.1.1-nightly.20261213.10': {'prerelease': True}}
+        history = {**HISTORY, 'v0.1.1-nightly.20261213.10': PUBLISHED}
         self.assertEqual(dispatch('stable', history), release.Plan('stable', 'v0.1.1', 'published'))
         self.assertEqual(dispatch('stable', override='1.0.0').tag, 'v1.0.0')
         self.assertIsNone(release.select(history, 'schedule', MAIN, 'published', 'nightly', '', '20261214', 11))
@@ -46,7 +108,7 @@ class Channels(unittest.TestCase):
     @patch('release.run', return_value='published')
     @patch('release.api')
     def test_plan_checks_main_ci_and_pins_promoted_bytes(self, api, _):
-        source = dict(tag_name=TAG, draft=False, prerelease=True, target_commitish='published',
+        source = dict(PUBLISHED, tag_name=TAG, target_commitish='published',
                       assets=[{'name': 'SHA256SUMS.txt', 'digest': 'sha256:' + 'a' * 64}])
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / 'out'
@@ -55,7 +117,7 @@ class Channels(unittest.TestCase):
                        GITHUB_OUTPUT=str(out))
             with patch.dict(os.environ, env):
                 for conclusion in ('failure', 'success'):
-                    api.side_effect = [{'created_at': '2026-12-13'}, [[source]],
+                    api.side_effect = [{'run_started_at': '2026-12-13'}, [[source]],
                                        {'workflow_runs': [{'conclusion': conclusion}]}]
                     if conclusion == 'failure':
                         with self.assertRaises(ValueError):
@@ -66,7 +128,7 @@ class Channels(unittest.TestCase):
                         self.assertIn('sha=published', out.read_text())
                         self.assertIn('manifest=' + 'a' * 64, out.read_text())
                 source['target_commitish'] = 'moved'
-                api.side_effect = [{'created_at': '2026-12-13'}, [[source]]]
+                api.side_effect = [{'run_started_at': '2026-12-13'}, [[source]]]
                 with self.assertRaises(ValueError):
                     release.plan()
 
@@ -92,8 +154,10 @@ class Channels(unittest.TestCase):
 
     @patch('release.api')
     @patch('release.run')
-    def test_create_feed_from_published_nightly(self, run, api):
-        source = dict(tag_name=TAG, draft=False, prerelease=True)
+    @patch('release.check_atom')
+    @patch('release.read_pointer', side_effect=[None, TAG])
+    def test_create_feed_from_published_nightly(self, pointer, atom, run, api):
+        source = dict(PUBLISHED, tag_name=TAG)
         api.side_effect = [[[source]], dict(tag_name=TAG, name='Nightly', body='notes'),
                            dict(id=7, draft=True, assets=[]), {}]
         release.feed()
@@ -126,8 +190,10 @@ class Channels(unittest.TestCase):
 
     @patch('release.api')
     @patch('release.run')
-    def test_pointer_ignores_preview_and_is_idempotent(self, run, api):
-        history = [dict(tag_name=t, draft=False, assets=[], **r) for t, r in HISTORY.items()]
+    @patch('release.check_atom')
+    @patch('release.read_pointer', side_effect=['stale', TAG, TAG])
+    def test_pointer_ignores_preview_and_is_idempotent(self, pointer, atom, run, api):
+        history = [dict({'draft': False}, tag_name=t, assets=[], **r) for t, r in HISTORY.items()]
         history.append(dict(tag_name='v0.1.0-preview.20261214.11', draft=True, prerelease=True))
         info = {'tag_name': TAG, 'name': 'Nightly', 'body': 'notes'}
         uploaded = []
@@ -137,9 +203,8 @@ class Channels(unittest.TestCase):
         api.side_effect = [[history], info]
         release.feed()
         self.assertIn(TAG.encode(), uploaded[0])
-        digest = 'sha256:' + hashlib.sha256(uploaded[0]).hexdigest()
-        history[1]['assets'] = [{'name': 'nightly.json', 'digest': digest}]
-        api.side_effect = [[history], info]
+        pointer.assert_called_with(TAG)
+        api.side_effect = [[history]]
         release.feed()
         self.assertEqual(len(uploaded), 1)
 

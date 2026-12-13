@@ -19,7 +19,8 @@ Modifications made in ProkBot Plus (2026-11-07 to 2026-12-13)
 --------------------------------------------------------------
 
 - Added independent Preview, Nightly and Stable releases for toRolex/prokbot-plus,
-  with package checks, a Nightly feed and promotion of the tested commit.
+  with package checks, a six-hour automatic Nightly interval, feed verification
+  and promotion of the highest published Nightly version.
 
 1. Windows x64 client (new)
    - windows/: patcher, recipes, per-user installer source (Go), prebuilt

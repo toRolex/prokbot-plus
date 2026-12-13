@@ -384,13 +384,13 @@ node --expose-internals windows/tools/inspect-desktop-preload.mjs <preload.cjs> 
 
 ### 发布通道
 
-在 [Actions → Release](https://github.com/toRolex/prokbot-plus/actions/workflows/release.yml) 选择 `main`。本仓库从 `v0.1.0` 独立起算，后续候选版本将最近正式版的补丁号加一。上游标签和官方安装包版本不参与计算。
+在 [Actions → Release](https://github.com/toRolex/prokbot-plus/actions/workflows/release.yml) 选择发布通道。本仓库从 `v0.1.0` 独立起算，后续候选版本将最近正式版的补丁号加一。上游标签和官方安装包版本不参与计算。
 
-- **Preview** 是手动运行的默认选项。它保留一份草稿，例如 `v0.1.0-preview.20261213.7`，不更新订阅源。
-- **Nightly** 每小时第 8 和 38 分钟检查 main 是否有新提交。手动运行可以重新构建同一提交。`v0.1.0-nightly.20261213.8` 的后缀取 UTC 日期和工作流运行序号。设置仓库变量 `PAUSE_NIGHTLY=true` 可暂停定时任务。[Nightly 更新源](https://github.com/toRolex/prokbot-plus/releases/download/update-feed/nightly.json) 指向最新公开的 Nightly。定时任务会修复过期的指向。
-- **Stable** 重新构建最近一次公开 Nightly 的提交。`version` 留空时沿用该 Nightly 的基础版本，也可输入更高的版本号，例如 `0.2.0`。推送 `vX.Y.Z` 标签可直接发布标签对应的提交。只有 Stable 会更新 Latest。
+- **Preview** 是手动运行的默认选项，可选择本仓库任意分支。它保留一份草稿，例如 `v0.1.0-preview.20261213.7`，不更新订阅源。
+- **Nightly** 每小时第 8 和 38 分钟检查一次。首次自动发布后，只有距上次 Nightly 公开已满 6 小时，且 main 的候选提交严格领先于版本号最高的 Nightly 时，才会自动发布。手动在 main 运行可跳过这两个条件，发布后重新计时。版本或运行序号落后的任务不能覆盖新版。`v0.1.0-nightly.20261213.8` 的后缀取 UTC 日期和工作流运行序号。设置仓库变量 `PAUSE_NIGHTLY=true` 可暂停定时任务。[Nightly 更新源](https://github.com/toRolex/prokbot-plus/releases/download/update-feed/nightly.json) 指向最新公开的 Nightly。定时任务会修复过期的指向，并从公开下载地址回读验证。
+- **Stable** 在 main 手动运行时，重新构建版本号最高的公开 Nightly 所在的提交。`version` 留空时沿用该 Nightly 的基础版本，也可输入更高的版本号，例如 `0.2.0`。推送 `vX.Y.Z` 标签可直接发布标签对应的提交。只有 Stable 会更新 Latest。
 
-提交必须在 main 历史中，且已通过对应的主分支 CI。手动晋升时，七个包的校验清单还必须与 Nightly 的一致。工作流构建七个工具包，逐包解压测试，验证固定版本的官方原包，并在发布前逐字节复验。原包缺失或摘要不符会阻止发布。重跑失败任务可继续上传草稿。`ci/release-helpers.sha256` 中的摘要来自上游提交 `b93ae5079fd96e01415cc63496bf611d32667a19`。更换二进制文件前需独立核对新摘要。各包要求见 `AGENTS.md`。所有通道均不部署 Host，也不分发官方安装包。
+Preview 需要通过所选分支的推送 CI。Nightly 和 Stable 要求提交在 main 历史中，且已通过对应的主分支 CI。Stable 独立排队，以已发布的正式版确定下一版，不向 main 直推版本号。手动晋升时，七个包的校验清单还必须与 Nightly 的一致。工作流构建七个工具包，逐包解压测试，验证固定版本的官方原包，并在发布前逐字节复验。原包缺失或摘要不符会阻止发布。重跑失败任务可继续上传草稿。`ci/release-helpers.sha256` 中的摘要来自上游提交 `b93ae5079fd96e01415cc63496bf611d32667a19`。更换二进制文件前需独立核对新摘要。各包要求见 `AGENTS.md`。所有通道均不部署 Host，也不分发官方安装包。
 
 ## 二次开发入口
 

@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
@@ -7,10 +8,14 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
+from urllib.error import HTTPError
+from urllib.parse import urlencode, unquote
+from urllib.request import urlopen
 
 REPO = 'toRolex/prokbot-plus'
 CORE = r'(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}'
-NIGHTLY = re.compile(rf'v({CORE})-nightly\.([0-9]{{8}})\.([0-9]+)')
+NIGHTLY = re.compile(rf'(?:nightly-)?v({CORE})-nightly\.([0-9]{{8}})\.([0-9]+)')
 ASSETS = {'SHA256SUMS.txt', *(f'prokbot-plus-{p}.zip' for p in
           ('host', 'windows', 'mac', 'linux', 'android', 'web', 'ios'))}
 
@@ -35,9 +40,42 @@ def releases():
     return {r['tag_name']: r for page in pages for r in page}
 
 
+def nightly_key(tag):
+    match = NIGHTLY.fullmatch(tag)
+    if not match:
+        raise ValueError(f'Invalid Nightly tag {tag}')
+    return (*version('v' + match[1]), int(match[2]), int(match[3]))
+
+
+def published_nightlies(history):
+    return {tag: nightly_key(tag) for tag, r in history.items()
+            if NIGHTLY.fullmatch(tag) and not r['draft'] and r['published_at']}
+
+
 def latest_nightly(history):
-    return max((tag for tag, r in history.items() if NIGHTLY.fullmatch(tag) and r['prerelease'] and not r.get('draft')),
-               key=lambda tag: int(tag.rsplit('.', 1)[1]), default=None)
+    keys = published_nightlies(history)
+    return max(keys, key=keys.get, default=None)
+
+
+def scheduled_due(history, sha, now):
+    keys = published_nightlies(history)
+    if not keys:
+        return True
+    if any(now - datetime.fromisoformat(history[tag]['published_at']) < timedelta(hours=6) for tag in keys):
+        print('A Nightly was published less than six hours ago.')
+        return False
+    previous = tag_sha(max(keys, key=keys.get))
+    if previous == sha or run('git', 'merge-base', previous, sha) != previous:
+        print('Candidate is not ahead of the highest published Nightly.')
+        return False
+    return True
+
+
+def check_nightly_order(history, tag):
+    candidate = nightly_key(tag)
+    for published, key in published_nightlies(history).items():
+        if candidate < key or candidate[-1] < key[-1]:
+            raise ValueError(f'Cannot publish {tag} after {published}')
 
 
 def version(tag):
@@ -57,25 +95,28 @@ def tag_sha(tag):
 
 def select(history, event, ref, sha, channel, override, date, number):
     stable = latest_stable(history)
-    nightly = latest_nightly(history)
     if event == 'push':
         if not ref.startswith('refs/tags/'):
             raise ValueError('Expected a stable tag')
         channel, tag = 'stable', ref.removeprefix('refs/tags/')
-    elif ref != 'refs/heads/main' or event not in ('schedule', 'workflow_dispatch'):
-        raise ValueError('Dispatch from main only')
-    elif channel == 'stable':
-        if not nightly:
-            raise ValueError('Publish a nightly first')
-        sha = tag_sha(nightly)
-        tag = 'v' + (override.removeprefix('v') or NIGHTLY.fullmatch(nightly)[1])
-    elif channel in ('nightly', 'preview') and not override:
-        if event == 'schedule' and nightly and tag_sha(nightly) == sha:
-            return None
-        base = '0.1.0' if not stable else f'{stable[0]}.{stable[1]}.{stable[2]+1}'
-        tag = f'v{base}-{channel}.{date}.{number}'
     else:
-        raise ValueError('Unsupported channel or version override')
+        if event not in ('schedule', 'workflow_dispatch') or not ref.startswith('refs/heads/'):
+            raise ValueError('Expected a branch')
+        if channel != 'preview' and ref != 'refs/heads/main':
+            raise ValueError('Only Preview can build a feature branch')
+        if channel == 'stable':
+            nightly = latest_nightly(history)
+            if not nightly:
+                raise ValueError('Publish a nightly first')
+            sha = tag_sha(nightly)
+            tag = 'v' + (override.removeprefix('v') or NIGHTLY.fullmatch(nightly)[1])
+        elif channel in ('nightly', 'preview') and not override:
+            if event == 'schedule' and not scheduled_due(history, sha, datetime.now(timezone.utc)):
+                return None
+            base = '0.1.0' if not stable else f'{stable[0]}.{stable[1]}.{stable[2]+1}'
+            tag = f'v{base}-{channel}.{date}.{number}'
+        else:
+            raise ValueError('Unsupported channel or version override')
     if channel == 'stable':
         target = version(tag)
         if stable and target <= stable:
@@ -86,13 +127,12 @@ def select(history, event, ref, sha, channel, override, date, number):
 def plan():
     env = os.environ
     event = env['GITHUB_EVENT_NAME']
-    created = api(f"actions/runs/{env['GITHUB_RUN_ID']}")['created_at']
+    started = api(f"actions/runs/{env['GITHUB_RUN_ID']}")['run_started_at']
     history = releases()
     item = select(history, event, env['GITHUB_REF'], env['GITHUB_SHA'],
                   'nightly' if event == 'schedule' else env['CHANNEL'], env['VERSION'],
-                  created[:10].replace('-', ''), env['GITHUB_RUN_NUMBER'])
+                  started[:10].replace('-', ''), env['GITHUB_RUN_NUMBER'])
     if not item:
-        print('No changes since the last nightly.')
         return
     if item.channel == 'stable' and event == 'workflow_dispatch':
         source = history[latest_nightly(history)]
@@ -103,13 +143,15 @@ def plan():
             raise ValueError('Missing nightly manifest digest')
         with open(env['GITHUB_OUTPUT'], 'a') as out:
             print('manifest=' + manifest['digest'][7:], file=out)
-    run('git', 'merge-base', '--is-ancestor', item.sha, 'refs/remotes/origin/main')
-    runs = api(f'actions/workflows/ci.yml/runs?branch=main&event=push&head_sha={item.sha}')
+    branch = env['GITHUB_REF'].removeprefix('refs/heads/') if item.channel == 'preview' else 'main'
+    run('git', 'merge-base', '--is-ancestor', item.sha, f'refs/remotes/origin/{branch}')
+    query = urlencode(dict(branch=branch, event='push', head_sha=item.sha))
+    runs = api(f'actions/workflows/ci.yml/runs?{query}')
     if event == 'schedule' and runs['workflow_runs'] and not runs['workflow_runs'][0]['conclusion']:
         print('Main CI is running. The next schedule will retry.')
         return
     if not runs['workflow_runs'] or runs['workflow_runs'][0]['conclusion'] != 'success':
-        raise ValueError(f'Main CI has not passed for {item.sha}')
+        raise ValueError(f'{branch} CI has not passed for {item.sha}')
     with open(env['GITHUB_OUTPUT'], 'a') as out:
         print(f'channel={item.channel}\ntag={item.tag}\nsha={item.sha}', file=out)
     print(item)
@@ -122,6 +164,8 @@ def publish(item, directory):
         raise ValueError('Release checkout changed')
     tag = item.tag
     history = releases()
+    if item.channel == 'nightly':
+        check_nightly_order(history, tag)
     draft = history.get(tag)
     if draft and not draft['draft']:
         if tag_sha(tag) != item.sha:
@@ -159,6 +203,41 @@ def publish(item, directory):
             '-f', f'make_latest={str(stable).lower()}')
 
 
+def read_pointer(expected=None):
+    url = f'https://github.com/{REPO}/releases/download/update-feed/nightly.json'
+    for attempt in range(3):
+        try:
+            try:
+                with urlopen(url, timeout=30) as response:
+                    pointer = json.load(response)
+                    tag = pointer.get('tag_name') if isinstance(pointer, dict) else None
+            except HTTPError as error:
+                if error.code != 404:
+                    raise
+                tag = None
+            except ValueError:
+                tag = None
+            if expected and tag != expected:
+                raise ValueError(f'Expected {expected} in public nightly.json, got {tag}')
+            return tag
+        except (OSError, ValueError):
+            if attempt == 2:
+                raise
+            time.sleep(10)
+
+
+def check_atom(expected):
+    try:
+        with urlopen(f'https://github.com/{REPO}/releases.atom', timeout=30) as response:
+            links = re.findall(r'href="[^"]*/releases/tag/([^"]+)"', response.read().decode())
+    except (OSError, UnicodeError):
+        print('::warning::Could not read releases.atom')
+        return
+    first = next((unquote(t) for t in links if NIGHTLY.fullmatch(unquote(t))), None)
+    if first != expected:
+        print(f'::warning::First Nightly in releases.atom differs from {expected}')
+
+
 def feed():
     history = releases()
     tag = latest_nightly(history)
@@ -166,6 +245,9 @@ def feed():
     if not tag:
         if current:
             raise ValueError('Nightly feed exists without a published nightly')
+        return
+    check_atom(tag)
+    if read_pointer() == tag:
         return
     release = api(f'releases/tags/{tag}')
     pointer = {key: release[key] for key in ('tag_name', 'name', 'body')}
@@ -175,12 +257,11 @@ def feed():
         if not current:
             current = api('releases', '-f', 'tag_name=update-feed', '-f', 'name=Update feed',
                           '-F', 'prerelease=true', '-F', 'draft=true')
-        digest = 'sha256:' + hashlib.sha256(path.read_bytes()).hexdigest()
-        if not any(a['name'] == path.name and a['digest'] == digest for a in current['assets']):
-            run('gh', 'release', 'upload', 'update-feed', '--repo', REPO, '--clobber', str(path))
+        run('gh', 'release', 'upload', 'update-feed', '--repo', REPO, '--clobber', str(path))
         if current['draft']:
             api(f"releases/{current['id']}", '-X', 'PATCH', '-F', 'draft=false',
                 '-F', 'prerelease=true', '-f', 'make_latest=false')
+        read_pointer(tag)
 
 
 if __name__ == '__main__':
