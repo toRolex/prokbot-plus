@@ -246,7 +246,9 @@ test('Runtime Runner enforces historical caps, blocks bypasses, keeps subagent s
     ['shared-notes', 'host-coding', 'ext-plugin', 'daily-cron']);
 
   const api = decorateSkillBotAccessApi({ api: { getAgentWorkflows: async () => allItems, runAgentWorkflowNow: async () => ({ ok: true }) }, host: fakeHost, dataDir: dir, ...hooks });
-  assert.equal((await api.getAgentWorkflows({ id: 'bot-b' })).some(s => s.id === 'finance-report'), false);
+  const workflowIds = async id => (await api.getAgentWorkflows({ id })).map(s => s.id);
+  assert.deepEqual(await workflowIds('bot-a'), ['finance-report', 'shared-notes', 'ext-plugin', 'daily-cron']);
+  assert.deepEqual(await workflowIds('bot-b'), ['shared-notes', 'host-coding', 'ext-plugin', 'daily-cron']);
   await api.runAgentWorkflowNow({ id: 'bot-a', workflowId: 'finance-report' });
   await assert.rejects(api.runAgentWorkflowNow({ id: 'bot-b', workflowId: 'finance-report' }), /Skill access denied/);
   await writeFile(join(dir, 'skill-bot-access.json'), '{broken');

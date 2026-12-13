@@ -10,7 +10,7 @@ import { RateLimit } from '../../host/server/security.mjs';
 const PASSWORD = 'demo-admin-password';
 const LISTS = new Set([
   'skillsCatalog', 'getMcpCatalog', 'getTrays', 'getEffectiveMcpPlugins',
-  'getAsyncTasks', 'getSubagents', 'getAgentWorkflows',
+  'getAsyncTasks', 'getSubagents',
 ]);
 // 160x100 solid PNG (browser-flows.py checks naturalWidth === 160).
 const IMAGE = 'data:image/png;base64,'
@@ -50,6 +50,10 @@ function api(method, input) {
     return { committedPath: `/demo/${input.filename}` };
   }
   if (method === 'listAgents') return agents;
+  if (method === 'getAgentWorkflows') return input.id === 'demo' ? [
+    { id: 'pstack-sharpen', name: 'sharpen', source: 'plugin', pluginId: 'pstack', description: 'Refine a task', trigger: null, body: 'Demo' },
+    { id: 'lead', name: 'engineering-lead', source: 'workflow', pluginId: null, description: 'Plan engineering work', trigger: null, body: 'Demo' },
+  ] : [];
   if (method === 'getAgentTranscriptTail' || method === 'openAgentTail') return { entries, nextBeforeSeq: null, cloudAgentPeerIds: [] };
   if (method === 'getMcpState') return { servers: [] };
   if (method === 'readAttachmentImage') return { dataUrl: IMAGE };

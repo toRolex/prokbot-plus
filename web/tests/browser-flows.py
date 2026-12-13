@@ -141,6 +141,37 @@ def sign_in(run):
     expect(page.locator('html')).to_have_class(re.compile(r'\bgrokbot-web\b'))
 
 
+def slash_skills(run):
+    page = run.page
+    field = page.locator('.sand-prompt-form [contenteditable="true"]')
+    field.click(timeout=20000)
+    field.press('/')
+    for name in ('sharpen', 'engineering-lead', 'New Bot'):
+        expect(page.get_by_text(name, exact=True).first).to_be_visible()
+    run.shot('skills')
+    field.press('Escape')
+    expect(page.get_by_text('engineering-lead', exact=True)).to_have_count(0)
+    field.fill('')
+    for query, name, skill_id in [('eng', 'engineering-lead', 'lead'), ('shar', 'sharpen', 'pstack-sharpen')]:
+        field.press_sequentially('/' + query)
+        item = page.get_by_text(name, exact=True).first
+        expect(item).to_be_visible()
+        before = len(run.fixture.call('/received')['sends'])
+        if query == 'shar':
+            item.click()
+        else:
+            field.press('Tab')
+        expect(field).to_contain_text(name)
+        expect(field).to_be_focused()
+        page.keyboard.type('demo argument')
+        with page.expect_response(lambda response: response.url.endswith('/api/sendPrompt')):
+            page.get_by_role('button', name='Send message').click()
+        send, = run.fixture.call('/received')['sends'][before:]
+        assert send['agentId'] == 'demo' and 'demo argument' in send['prompt']
+        nodes = json.loads(send['richText'])['content'][0]['content']
+        assert [node['attrs']['id'] for node in nodes if node['type'] == 'workflowReference'] == [skill_id]
+
+
 def workspace(run, phone):
     page, fixture = run.page, run.fixture
     view = page.locator('html')
@@ -274,6 +305,7 @@ def main():
                 run = Run(fixture, browsers[engine], name, options, args.evidence)
                 try:
                     sign_in(run)
+                    slash_skills(run)
                     workspace(run, phone=options['viewport']['width'] < 600)
                     if name == 'Windows Chrome':
                         sign_out(run)

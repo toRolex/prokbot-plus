@@ -65,6 +65,8 @@ export const experiments = {
     sand_create_temporal_agents: false,
     grok_bot_box_harness_turns_blocked: false,
     sand_profile_photo_edit: true,
+    // An unknown gate skips the Bot workflow subscription in the composer.
+    sand_hide_slash_commands: false,
     sand_teach_by_demonstration: true,
     publish_user_skills: true,
     agent_prompted_cookie_sync: true,

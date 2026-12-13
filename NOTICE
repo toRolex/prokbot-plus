@@ -896,6 +896,8 @@ Modifications made in ProkBot Plus (2026-11-07 to 2026-12-13)
     - .agents/skills/verify-prokbot-plus/ documents browser journeys and
       runs the existing Playwright flows against a disposable Host.
 
+46. Enable the native slash skill picker in desktop and Android/web bridges.
+
 Upstream ProkBot changes incorporated
 -------------------------------------
 
