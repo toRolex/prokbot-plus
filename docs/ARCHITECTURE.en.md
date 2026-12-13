@@ -382,7 +382,15 @@ node --expose-internals windows/tools/inspect-desktop-preload.mjs <preload.cjs> 
 3. On a real client, verify pairing, revocation, the Bot list and history, a two-turn chat, cancellation, uploading and reading back an attachment, reconnecting without duplicates, and history after a restart.
 4. Official channel observations are kept in `ci/official-snapshot.json`. After updating it, run `node ci/homepage-versions.mjs --write` to refresh the version table on both homepages; this does not change the versions the patches accept.
 
-The release process (packaging, checksums, `--verify-only` for each package, creating the release) is in `AGENTS.md` at the repository root.
+### Release channels
+
+Use [Actions → Release](https://github.com/toRolex/prokbot-plus/actions/workflows/release.yml) on `main`. The fork starts at `v0.1.0`. The next candidate increments the latest stable patch number. Upstream tags and official installer versions do not set the fork version.
+
+- **Preview** is the default manual run. It leaves a draft such as `v0.1.0-preview.20261213.7` and never updates the feed.
+- **Nightly** checks for a new main commit at minutes 8 and 38 of each hour. Manual runs can rebuild unchanged code. The suffix in `v0.1.0-nightly.20261213.8` uses the UTC date and workflow run number. Set the repository variable `PAUSE_NIGHTLY=true` to pause scheduled runs. The [Nightly feed](https://github.com/toRolex/prokbot-plus/releases/download/update-feed/nightly.json) points to the newest published Nightly. Scheduled runs repair stale pointers.
+- **Stable** rebuilds the latest published Nightly commit. Leave `version` empty to use its base version or enter a higher version such as `0.2.0`. Pushing a `vX.Y.Z` tag releases that commit directly. Only Stable updates Latest.
+
+The commit must belong to main and pass its push CI. Manual promotion also requires the same checksum manifest as the Nightly. The workflow builds seven tool ZIPs, tests them separately, checks the pinned official installers, and reproduces the archives before publication. Missing originals or mismatched digests block publication. Rerun failed jobs to resume a draft. The helper hashes in `ci/release-helpers.sha256` come from upstream commit `b93ae5079fd96e01415cc63496bf611d32667a19`. Review new binaries independently before changing the pins. See `AGENTS.md` for package requirements. No channel deploys a Host or distributes official installers.
 
 ## Where to start for further development
 

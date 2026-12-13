@@ -1,0 +1,142 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+      - '!v*-*'
+  schedule:
+    - cron: '8,38 * * * *'
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Release channel
+        type: choice
+        default: preview
+        options: [preview, nightly, stable]
+      version:
+        description: Stable version override (defaults to the latest nightly's base version)
+        type: string
+        required: false
+
+concurrency:
+  group: prokbot-release
+  cancel-in-progress: false
+  queue: max
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  plan:
+    if: github.repository == 'toRolex/prokbot-plus' && (github.event_name != 'schedule' || vars.PAUSE_NIGHTLY != 'true')
+    runs-on: ubuntu-24.04
+    outputs:
+      channel: ${{ steps.resolve.outputs.channel }}
+      tag: ${{ steps.resolve.outputs.tag }}
+      sha: ${{ steps.resolve.outputs.sha }}
+      manifest: ${{ steps.resolve.outputs.manifest }}
+    steps:
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
+        with:
+          enable-cache: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ inputs.channel }}
+          VERSION: ${{ inputs.version }}
+        run: uv run --no-project --python 3.12 python -B ci/release.py plan
+
+  verify:
+    needs: plan
+    if: needs.plan.outputs.sha != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
+        with:
+          enable-cache: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22.12.0'
+          package-manager-cache: false
+      - name: Build seven archives and check their contents
+        env:
+          SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          uv run --no-project --python 3.12 python -B ci/release-packages.py --commit "$SHA" --output "$RUNNER_TEMP/packages" --helper-sums ci/release-helpers.sha256
+          uv run --no-project --python 3.12 python -B ci/test-release-bundles.py "$RUNNER_TEMP/packages"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: packages-${{ needs.plan.outputs.tag }}
+          path: ${{ runner.temp }}/packages/
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+          overwrite: true
+
+  publish:
+    needs: [plan, verify]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
+        with:
+          enable-cache: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: packages-${{ needs.plan.outputs.tag }}
+          path: ${{ runner.temp }}/packages
+      - name: Reproduce archives before upload
+        env:
+          SHA: ${{ needs.plan.outputs.sha }}
+        run: uv run --no-project --python 3.12 python -B ci/release-packages.py --commit "$SHA" --output "$RUNNER_TEMP/packages" --verify-only --helper-sums ci/release-helpers.sha256
+      - name: Match the Nightly manifest before promotion
+        if: needs.plan.outputs.manifest != ''
+        env:
+          MANIFEST: ${{ needs.plan.outputs.manifest }}
+        run: echo "$MANIFEST  $RUNNER_TEMP/packages/SHA256SUMS.txt" | sha256sum --check
+      - name: Upload draft and publish verified assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ needs.plan.outputs.channel }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          SHA: ${{ needs.plan.outputs.sha }}
+        run: uv run --no-project --python 3.12 python -B ci/release.py publish "$RUNNER_TEMP/packages"
+
+  feed:
+    needs: [plan, publish]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' &&
+      (github.event_name == 'schedule' || needs.plan.outputs.channel == 'nightly')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
+        with:
+          enable-cache: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: main
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: uv run --no-project --python 3.12 python -B ci/release.py feed
