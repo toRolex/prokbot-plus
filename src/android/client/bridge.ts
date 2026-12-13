@@ -39,6 +39,8 @@ const experiments = {
     sand_create_temporal_agents: false,
     grok_bot_box_harness_turns_blocked: false,
     sand_profile_photo_edit: true,
+    // An unknown gate skips the Bot workflow subscription in the composer.
+    sand_hide_slash_commands: false,
     // Recording a demonstration needs the desktop screen; it stays on the computer clients.
     sand_teach_by_demonstration: false,
     publish_user_skills: true,
