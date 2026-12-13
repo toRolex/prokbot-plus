@@ -2,7 +2,7 @@
 // encrypted reasoning carried in the conversation instead of on the server.
 import { createHash } from 'node:crypto';
 import type { Message, ModelTurn, Part, Tool, ToolCall } from './model-common.mjs';
-import { isObject, validFunctionName, explicitEffort, fileKind, fileText, hasBufferedToolProgress, mediaUrl, messageParts, ModelRequestError, parseEvent,
+import { isObject, validFunctionName, explicitEffort, fileKind, fileText, hasBufferedToolProgress, mediaUrl, messageParts, ModelRequestError, normalizeToolCallId, parseEvent,
   streamText, parseToolArguments, postWithFallback, providerError, readSse, reasoningOrigin, reasoningProviderOptions, replayRejected, streamToolCalls,
   textValue, toolSchema, unsupportedFileNote } from './model-common.mjs';
 
@@ -83,7 +83,7 @@ export function convertResponsesInput(messages: Message[], { model, providerId, 
   const input: InputItem[] = [];
   let leading = true;
   let pendingImages: InputImage[] = [];
-  const skippedToolCalls = new Set<ToolCall['toolCallId']>();
+  const omittedInvalidToolCalls = new Set<ToolCall['toolCallId']>();
   const flushImages = () => {
     if (!pendingImages.length) return;
     input.push({ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Screenshots from the preceding tool results:' }, ...pendingImages] });
@@ -117,10 +117,8 @@ export function convertResponsesInput(messages: Message[], { model, providerId, 
           if (previous?.type === 'message' && previous.phase === phase) previous.content += part.text;
           else items.push({ type: 'message', role: 'assistant', content: part.text, ...(phase ? { phase } : {}) });
         } else if (part.type === 'tool-call') {
-          // Older Host versions could persist a malformed upstream function name.
-          // Omit it and its result instead of replaying an API-invalid call forever.
           if (!validFunctionName(part.toolName)) {
-            if (typeof part.toolCallId === 'string') skippedToolCalls.add(part.toolCallId);
+            if (part.toolCallId) omittedInvalidToolCalls.add(part.toolCallId);
             continue;
           }
           items.push({ type: 'function_call', call_id: part.toolCallId, name: part.toolName, arguments: textValue(part.args ?? {}) });
@@ -132,7 +130,7 @@ export function convertResponsesInput(messages: Message[], { model, providerId, 
     } else if (message.role === 'tool') {
       for (const part of parts) {
         if (part.type !== 'tool-result' || !part.toolCallId) throw new TypeError('Tool messages require tool-result parts and toolCallId');
-        if (skippedToolCalls.has(part.toolCallId)) continue;
+        if (omittedInvalidToolCalls.has(part.toolCallId)) continue;
         const extra = part.experimental_content ?? [];
         const text = part.result === undefined ? extra.filter(item => item.type === 'text').map(item => item.text).join('\n') : textValue(part.result);
         const images = extra.filter(item => item.type === 'image').map((item): InputImage => ({ type: 'input_image', image_url: mediaUrl(item), detail: 'auto' }));
@@ -185,7 +183,7 @@ function incomplete(reason: unknown) {
 type OutputItem = {
   type?: string; id?: string | number; added?: boolean; phase?: string;
   summary: string[]; reasoning: string; encrypted?: string; emitted: boolean;
-  text: string; arguments: string; name?: unknown; callId?: unknown;
+  text: string; arguments: string; name?: unknown; callId?: string;
 };
 
 function snapshotText(part: unknown, allowRefusal = false) {
@@ -259,7 +257,13 @@ export async function* responsesTurn(context: ModelTurn) {
   };
   // Both output_item.done and response.completed.output can carry the same full item.
   // Append only previously unseen text; never replace a streamed identity or replay a signature.
-  const hasToolIdentity = (entry: OutputItem) => typeof entry.callId === 'string' && entry.callId.length > 0 && validFunctionName(entry.name);
+  const hasToolIdentity = (entry: OutputItem) => Boolean(entry.callId) && validFunctionName(entry.name);
+  const readToolCallId = (value: unknown) => {
+    if (value === undefined || value === null || value === '') return undefined;
+    const callId = normalizeToolCallId(value);
+    if (!callId) throw new ModelRequestError('Invalid model tool call ID');
+    return callId;
+  };
   function mergeToolArguments(entry: OutputItem, full: string) {
     if (!full.startsWith(entry.arguments)) throw new ModelRequestError('Conflicting model tool arguments');
     const suffix = full.slice(entry.arguments.length);
@@ -280,9 +284,10 @@ export async function* responsesTurn(context: ModelTurn) {
       entry.text = text;
       if (suffix) yield { type: 'text-delta' as const, textDelta: suffix };
     } else if (entry.type === 'function_call') {
+      const callId = readToolCallId(snapshot.call_id);
       if ((entry.name && snapshot.name && entry.name !== snapshot.name) ||
-          (entry.callId && snapshot.call_id && entry.callId !== snapshot.call_id)) throw new ModelRequestError('Conflicting model tool call identity');
-      entry.name ??= snapshot.name; entry.callId ??= snapshot.call_id;
+          (entry.callId && callId && entry.callId !== callId)) throw new ModelRequestError('Conflicting model tool call identity');
+      entry.name ??= snapshot.name; entry.callId ??= callId;
       if (typeof snapshot.arguments === 'string') mergeToolArguments(entry, snapshot.arguments);
     } else if (entry.type === 'reasoning') {
       const priorSummary = entry.summary.filter(Boolean).join('\n\n');
@@ -326,7 +331,7 @@ export async function* responsesTurn(context: ModelTurn) {
         if (entry.added) throw new ModelRequestError('Duplicate model output item');
         entry.added = true;
         entry.name = added.name;
-        entry.callId = added.call_id;
+        if (entry.type === 'function_call') entry.callId = readToolCallId(added.call_id);
         entry.phase = typeof added.phase === 'string' ? added.phase : undefined;
         if (added.arguments !== undefined && added.arguments !== null) {
           if (typeof added.arguments !== 'string') throw new ModelRequestError('Invalid model tool arguments');
@@ -419,7 +424,7 @@ export async function* responsesTurn(context: ModelTurn) {
     } else if (entry.type === 'message') {
       if (entry.text) content.push({ type: 'text', text: entry.text, ...(entry.phase ? { providerOptions: { grokbot: { phase: entry.phase } } } : {}) });
     } else if (entry.type === 'function_call') {
-      if (!entry.callId || (typeof entry.callId !== 'string' && typeof entry.callId !== 'number') || !validFunctionName(entry.name)) {
+      if (!entry.callId || !validFunctionName(entry.name)) {
         throw new ModelRequestError('Model response included an invalid function name');
       }
       const call: ToolCall = { type: 'tool-call', toolCallId: entry.callId, toolName: entry.name, args: parseToolArguments(entry.name, entry.arguments, tools) };

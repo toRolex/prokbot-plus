@@ -1,4 +1,4 @@
-import { fileKind, fileText, isObject, hasBufferedToolProgress, mediaUrl, messageParts, ModelRequestError, parseEvent, parseToolArguments, postWithFallback, providerError, readSse, reasoningOrigin, reasoningProviderOptions, rejectedOption, streamToolCalls, textValue, toolSchema, unsupportedFileNote, validFunctionName } from './model-common.mjs';
+import { fileKind, fileText, isObject, hasBufferedToolProgress, mediaUrl, messageParts, ModelRequestError, normalizeToolCallId, parseEvent, parseToolArguments, postWithFallback, providerError, readSse, reasoningOrigin, reasoningProviderOptions, rejectedOption, streamToolCalls, textValue, toolSchema, unsupportedFileNote, validFunctionName } from './model-common.mjs';
 import { chatReasoning } from './model-reasoning.mjs';
 export { chatReasoning };
 export const FORMAT = 'openai';
@@ -208,9 +208,9 @@ export async function* chatTurn(context) {
             if (typeof index !== 'number' && typeof index !== 'string')
                 throw new ModelRequestError('Invalid model tool index');
             const call = toolCalls.get(index) ?? { id: '', name: '', arguments: '' };
-            // Some compatible services number call IDs; keep accepting them as text.
-            if (typeof part.id === 'string' ? part.id : Number.isFinite(part.id))
-                call.id += String(part.id);
+            const idChunk = normalizeToolCallId(part.id);
+            if (idChunk)
+                call.id += idChunk;
             const fn = isObject(part.function) ? part.function : undefined;
             if (typeof fn?.name === 'string' && fn.name)
                 call.name += fn.name;

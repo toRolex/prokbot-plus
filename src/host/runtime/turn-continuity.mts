@@ -1,7 +1,7 @@
 // Sustained multi-step turn continuity and working-indicator helpers for the local Host.
 // Prevents premature silent stops after progress updates, tool results, or max-output truncation,
 // and keeps live session activity visible until a turn actually settles.
-import { isObject, REGISTER_BUFFERED_TOOL_PROGRESS } from './model-common.mjs';
+import { isObject, normalizeToolCallId, REGISTER_BUFFERED_TOOL_PROGRESS } from './model-common.mjs';
 
 export const DELIVERY_TOOL_NAMES = new Set([
   'SendToUser',
@@ -120,12 +120,13 @@ function isToolMessageError(message: CoreMessage | undefined, part: Record<strin
 }
 
 function collectErroredToolResultIds(messages: Messages) {
-  const ids = new Set<unknown>();
+  const ids = new Set<string>();
   for (const message of messages) {
     if (!message || message.role !== 'tool' || !Array.isArray(message.content)) continue;
     for (const part of message.content) {
-      if (isObject(part) && part.type === 'tool-result' && typeof part.toolCallId === 'string' && isToolMessageError(message, part)) {
-        ids.add(part.toolCallId);
+      if (isObject(part) && part.type === 'tool-result' && isToolMessageError(message, part)) {
+        const id = normalizeToolCallId(part.toolCallId);
+        if (id) ids.add(id);
       }
     }
   }
@@ -180,11 +181,14 @@ function isUnreportedWorkResult(message: CoreMessage, part: unknown) {
 }
 
 function collectToolResults(messages: Messages) {
-  const results = new Map<unknown, { message: CoreMessage; part: Record<string, unknown> }>();
+  const results = new Map<string, { message: CoreMessage; part: Record<string, unknown> }>();
   for (const message of messages) {
     if (!message || message.role !== 'tool' || !Array.isArray(message.content)) continue;
     for (const part of message.content) {
-      if (isObject(part) && part.type === 'tool-result' && typeof part.toolCallId === 'string') results.set(part.toolCallId, { message, part });
+      if (isObject(part) && part.type === 'tool-result') {
+        const id = normalizeToolCallId(part.toolCallId);
+        if (id) results.set(id, { message, part });
+      }
     }
   }
   return results;
@@ -252,12 +256,14 @@ function scanTurnDeliveries(rawMessages: unknown) {
       isObject(part) && part.type === 'tool-call' && typeof part.toolName === 'string');
     if (toolCalls.length === 0) continue;
 
-    const deliveredHere = toolCalls.some(
-      part => DELIVERY_TOOL_NAMES.has(part.toolName) && !erroredIds.has(part.toolCallId),
-    );
+    const deliveredHere = toolCalls.some(part => {
+      const id = normalizeToolCallId(part.toolCallId);
+      return DELIVERY_TOOL_NAMES.has(part.toolName) && (!id || !erroredIds.has(id));
+    });
     const hasSubstantiveWork = toolCalls.some(part => {
       if (!isSubstantiveNonDeliveryTool(part.toolName)) return false;
-      const result = results.get(part.toolCallId);
+      const id = normalizeToolCallId(part.toolCallId);
+      const result = id ? results.get(id) : undefined;
       return !isBackgroundTaskDispatch(result?.message, result?.part);
     });
 

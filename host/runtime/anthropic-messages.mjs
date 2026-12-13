@@ -1,4 +1,4 @@
-import { isObject, explicitEffort, fileKind, fileText, hasBufferedToolProgress, mediaUrl, messageParts, ModelRequestError, parseDataUrl, parseEvent, streamText, parseToolArguments, postWithFallback, providerError, readSse, reasoningOrigin, reasoningProviderOptions, replayRejected, streamToolCalls, textValue, toolSchema, unsupportedFileNote } from './model-common.mjs';
+import { isObject, explicitEffort, fileKind, fileText, hasBufferedToolProgress, mediaUrl, messageParts, ModelRequestError, normalizeToolCallId, parseDataUrl, parseEvent, streamText, parseToolArguments, postWithFallback, providerError, readSse, reasoningOrigin, reasoningProviderOptions, replayRejected, streamToolCalls, textValue, toolSchema, unsupportedFileNote } from './model-common.mjs';
 import { claudeTraits } from './model-reasoning.mjs';
 export { claudeTraits };
 export const FORMAT = 'anthropic';
@@ -314,7 +314,7 @@ export async function* anthropicTurn(context) {
                 // A second start for a pending tool call would silently replace it; other reused indexes keep working as before.
                 if (blocks.get(event.index)?.type === 'tool-use')
                     throw new ModelRequestError('Duplicate model content block');
-                blocks.set(event.index, { type: 'tool-use', id: typeof block.id === 'number' || typeof block.id === 'string' ? block.id : '',
+                blocks.set(event.index, { type: 'tool-use', id: normalizeToolCallId(block.id) ?? '',
                     name: typeof block.name === 'string' ? block.name : '', input: block.input, json: '' });
             }
         }
@@ -346,8 +346,7 @@ export async function* anthropicTurn(context) {
                 }
                 const chunk = delta.partial_json ?? '';
                 block.json += chunk;
-                if (typeof block.id === 'string' && block.id.length > 0 && typeof block.name === 'string' && block.name.length > 0 &&
-                    hasBufferedToolProgress(chunk)) {
+                if (block.id && block.name && hasBufferedToolProgress(chunk)) {
                     onToolProgress?.();
                 }
             }

@@ -6,6 +6,7 @@ This fork publishes [independent releases](https://github.com/toRolex/prokbot-pl
 
 ## 未发布 / Unreleased
 
+- 在三种模型接口和回合连续性边界统一把数字工具调用 ID（含 `0`）规范化为字符串，并在类型层收紧内部 `toolCallId` 为 `string`，保证 `SendToUser` 排序、缓冲工具流进度保活和历史重放行为一致。Normalized numeric provider tool-call IDs (including `0`) to canonical strings at all three model adapters and turn-continuity boundaries, and narrowed internal `toolCallId` types to `string` so `SendToUser` ordering, buffered tool-stream watchdog resets, and history replay stay consistent.
 - 新增分支 Preview 草稿、自动 Nightly、Stable 晋升和更新源校验。自动发布 Nightly 至少间隔 6 小时。Added branch Preview drafts, automatic Nightlies at least six hours apart, Stable promotion and feed checks.
 - 恢复桌面、Android 和网页聊天框的原生技能斜杠补全，可用 Tab 选中技能。Restored native slash skill completion with Tab in desktop, Android and web chat.
 - 新增项目验收技能 `verify-prokbot-plus`，在临时 Host 上验证网页配对、对话、退出和管理页入口，保留本地截图和操作记录。Added the `verify-prokbot-plus` skill to check pairing, chat, sign-out and admin entry on a disposable Host with local screenshots and an action log.

@@ -15,12 +15,12 @@ export type Metadata = {
   grokbot?: Partial<Reasoning> & { phase?: string };
   cursor?: { modelName?: string; isAlreadySummarizedThinking?: boolean; highLevelToolCallResult?: { isError?: boolean } };
 };
-export type ToolCall = { type: 'tool-call'; toolCallId: string | number; toolName: string; args: unknown };
+export type ToolCall = { type: 'tool-call'; toolCallId: string; toolName: string; args: unknown };
 type TextPart = { type: 'text'; text: string; providerOptions?: Metadata; experimental_providerMetadata?: Metadata };
 type ImagePart = { type: 'image' } & MediaPart;
 export type Part =
   | ToolCall | TextPart | ImagePart
-  | { type: 'tool-result'; toolCallId: string | number; toolName: string; isError?: boolean;
+  | { type: 'tool-result'; toolCallId: string; toolName: string; isError?: boolean;
       result?: unknown; experimental_content?: (TextPart | ImagePart)[] }
   | { type: 'reasoning'; text: string; signature?: string; providerOptions?: Metadata; experimental_providerMetadata?: Metadata }
   | { type: 'redacted-reasoning'; data: string; providerOptions?: Metadata; experimental_providerMetadata?: Metadata }
@@ -60,6 +60,12 @@ export function isObject(value: unknown): value is Fields {
 // buffered tool-call argument progress without changing fullStream output or
 // retry/fallback visibility.
 export const REGISTER_BUFFERED_TOOL_PROGRESS = Symbol.for('prokbot.registerBufferedToolProgress');
+
+export function normalizeToolCallId(value: unknown): string | undefined {
+  if (typeof value === 'string') return value || undefined;
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  return undefined;
+}
 
 /** True only for non-whitespace buffered tool-call argument text (never heartbeats or empty frames). */
 export function hasBufferedToolProgress(text: unknown) {
@@ -314,7 +320,13 @@ export function textValue(value: unknown) {
 export const validFunctionName = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 128;
 
 export function messageParts(message: Message): Part[] {
-  return typeof message.content === 'string' ? [{ type: 'text', text: message.content }] : message.content ?? [];
+  if (typeof message.content === 'string') return [{ type: 'text', text: message.content }];
+  return (message.content ?? []).map(part => {
+    if (part && (part.type === 'tool-call' || part.type === 'tool-result') && typeof part.toolCallId !== 'string') {
+      return { ...part, toolCallId: normalizeToolCallId(part.toolCallId) ?? '' };
+    }
+    return part;
+  });
 }
 
 export { EFFORT_ORDER, explicitEffort } from './model-reasoning.mjs';
@@ -439,7 +451,7 @@ function isRepeatedDelivery(calls: ToolCall[], messages?: Message[]) {
   const sent = messageParts(previous).filter(part => part.type === 'tool-call');
   return parts.length === 1 && sent.length === 1 && plainUserDelivery(sent[0]) === text &&
     parts[0].type === 'tool-result' && parts[0].toolName === 'SendToUser' && !parts[0].isError &&
-    Boolean(sent[0].toolCallId) && parts[0].toolCallId === sent[0].toolCallId && receipt.id === sent[0].toolCallId;
+    Boolean(sent[0].toolCallId) && parts[0].toolCallId === sent[0].toolCallId && normalizeToolCallId(receipt.id) === sent[0].toolCallId;
 }
 
 export function* streamToolCalls(calls: ToolCall[], messages?: Message[], signal?: AbortSignal) {

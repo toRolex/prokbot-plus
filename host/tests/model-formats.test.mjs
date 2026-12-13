@@ -118,6 +118,17 @@ test('history conversion across Anthropic, Responses, and Chat isolates reasonin
   [{ type: 'ephemeral' }, true, 'document', ['thinking', 'text', 'tool_use'], 'image', true,
     'Be helpful.', 1, 'final_answer', 'input_image', 'developer',
     ['function_call_output', 'message'], ['ok', 'ok'], ['ok', 'ok']]);
+  const numHist = [u('Go'), asst([{ type: 'tool-call', toolCallId: 0, toolName: 'shot', args: {} },
+    { type: 'tool-call', toolCallId: 7, toolName: 'x'.repeat(129), args: {} }]),
+  { role: 'tool', content: [{ type: 'tool-result', toolCallId: 0, toolName: 'shot', result: 'ok' },
+    { type: 'tool-result', toolCallId: 7, toolName: 'x'.repeat(129), result: 'drop' }] }];
+  assert.deepEqual([
+    convertChatMessages(numHist).slice(1).map(m => m.tool_calls?.[0].id ?? m.tool_call_id),
+    convertResponsesInput(numHist).input.slice(1).map(i => i.call_id),
+    convertAnthropicMessages([u('Go'), ...numHist.slice(1).map(m => ({ ...m, content: m.content.slice(0, 1) }))]).messages
+      .slice(1).flatMap(m => m.content.map(b => b.id ?? b.tool_use_id)),
+  ], [['0', '0'], ['0', '0'], ['0', '0']]);
+  assert.throws(() => convertChatMessages([{ role: 'tool', content: [{ type: 'tool-result', toolCallId: {}, toolName: 'shot', result: 'ok' }] }]), TypeError);
 });
 
 test('Anthropic, Responses, and Chat streaming, redacted reasoning replay, retries, and errors', async () => {

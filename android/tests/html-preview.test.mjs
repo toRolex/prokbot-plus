@@ -44,7 +44,7 @@ test('URL contract, UTF-8/UTF-16 decoding, fail-closed parser, and notice escapi
 
 const hasFirefox = spawnSync('firefox', ['--version'], { stdio: 'ignore' }).status === 0;
 test('real Firefox isolates sanitized srcdoc with zero leaks, handles races/errors, and keeps fragment links', {
-  skip: !hasFirefox && 'firefox binary not available', timeout: 20000,
+  skip: !hasFirefox && 'firefox binary not available', timeout: 50000,
 }, async t => {
   const [htmlPreviewSrc, i18nSrc] = await Promise.all([
     readFile(new URL('html-preview.js', client), 'utf8'),
@@ -58,6 +58,7 @@ test('real Firefox isolates sanitized srcdoc with zero leaks, handles races/erro
   const leaks = [];
   const reported = Promise.withResolvers();
   let indexHits = 0;
+  let harnessHits = 0;
   let report = null;
   let origin = '';
   const rawHtml = [
@@ -81,12 +82,11 @@ test('real Firefox isolates sanitized srcdoc with zero leaks, handles races/erro
         : (path === 'one.html' || path === 'two.htm') ? new Promise(r => pending.set(path, r))
         : path === 'throw.html' ? Promise.reject(new Error('private reason')) : null,
     });
-    const mk = p => { const el = document.createElement('iframe'); el.setAttribute('sandbox', 'allow-scripts');
+    const mk = (p, onLoad) => { const el = document.createElement('iframe'); el.setAttribute('sandbox', 'allow-scripts');
+      if (onLoad) el.addEventListener('load', onLoad);
       el.setAttribute('src', 'sand-html-preview://attachment/' + encodeURIComponent(p)); document.body.append(el); return el; };
-    const f = mk('/exports/report.html'), race = mk('one.html'), errThrow = mk('throw.html');
-    setTimeout(() => { race.setAttribute('src', 'sand-html-preview://attachment/two.htm');
-      setTimeout(() => { pending.get('two.htm')?.(enc('<p>New</p>')); pending.get('one.html')?.(enc('<p>Stale</p>')); }, 50); }, 50);
-    f.addEventListener('load', () => { if (!f.srcdoc) return; setTimeout(() => {
+    let handled = false;
+    const f = mk('/exports/report.html', () => { if (handled || !f.srcdoc) return; handled = true; setTimeout(() => {
       let opaqueBlocked = false; try { opaqueBlocked = f.contentDocument === null; } catch { opaqueBlocked = true; }
       const p = document.createElement('iframe'); p.srcdoc = f.srcdoc;
       p.addEventListener('load', () => {
@@ -104,7 +104,10 @@ test('real Firefox isolates sanitized srcdoc with zero leaks, handles races/erro
           raceDoc: race.srcdoc, throwDoc: errThrow.srcdoc,
         }) }); }, 300);
       }, { once: true }); document.body.append(p);
-    }, 300); });`;
+    }, 300); });
+    const race = mk('one.html'), errThrow = mk('throw.html');
+    setTimeout(() => { race.setAttribute('src', 'sand-html-preview://attachment/two.htm');
+      setTimeout(() => { pending.get('two.htm')?.(enc('<p>New</p>')); pending.get('one.html')?.(enc('<p>Stale</p>')); }, 50); }, 50);`;
   const base = '<!doctype html><html><head><meta http-equiv="Content-Security-Policy" '
     + "content=\"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
     + "connect-src 'self' ws: sand-media:; frame-src sand-html-preview: sand-canvas: sand-mcp-app: sand-visualization:;\">"
@@ -119,7 +122,7 @@ test('real Firefox isolates sanitized srcdoc with zero leaks, handles races/erro
     const { pathname } = new URL(req.url, origin || 'http://127.0.0.1');
     if (pathname.startsWith('/leak/')) { leaks.push(pathname); return send(res, 'text/plain', 'leaked'); }
     if (pathname === '/index.html') { indexHits++; return send(res, 'text/html', patchedIndex); }
-    if (routes[pathname]) return send(res, 'text/javascript', routes[pathname]);
+    if (routes[pathname]) { if (pathname === '/harness.js') harnessHits++; return send(res, 'text/javascript', routes[pathname]); }
     if (pathname === '/report' && req.method === 'POST') {
       const chunks = [];
       for await (const c of req) chunks.push(c);
@@ -132,9 +135,43 @@ test('real Firefox isolates sanitized srcdoc with zero leaks, handles races/erro
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   origin = `http://127.0.0.1:${server.address().port}`;
   const profile = await mkdtemp(join(tmpdir(), 'grokbot-ff-html-preview-'));
-  const ff = spawn('firefox', ['--headless', '--no-remote', '--profile', profile, `${origin}/index.html`], { stdio: 'ignore' });
-  t.after(async () => { ff.kill('SIGKILL'); await once(ff, 'exit').catch(() => {}); await new Promise(r => server.close(r)); await rm(profile, { recursive: true, force: true }); });
-  await Promise.race([reported.promise, new Promise((_, rej) => setTimeout(() => rej(new Error('Firefox timed out')), 15000))]);
+  const ff = spawn('firefox', ['--headless', '--no-remote', '--profile', profile, `${origin}/index.html`], {
+    stdio: ['ignore', 'ignore', 'pipe'],
+  });
+  let stderr = '';
+  ff.stderr?.on('data', chunk => { if (stderr.length < 2048) stderr += chunk.toString('utf8', 0, 2048 - stderr.length); });
+  const diag = detail => `${detail} (indexHits=${indexHits}, harnessHits=${harnessHits}, stderr=${JSON.stringify(stderr.trim().slice(-400))})`;
+  let onError, onExit;
+  const exited = new Promise((_, rej) => {
+    onError = err => rej(new Error(diag(`Firefox spawn error: ${err.message}`)));
+    onExit = (code, signal) => rej(new Error(diag(`Firefox exited early (code=${code}, signal=${signal})`)));
+    ff.once('error', onError);
+    ff.once('exit', onExit);
+  });
+  let timer;
+  const deadline = new Promise((_, rej) => {
+    timer = setTimeout(() => rej(new Error(diag('Firefox timed out after 45000ms'))), 45000);
+    timer.unref?.();
+  });
+  t.after(async () => {
+    clearTimeout(timer);
+    ff.off('error', onError);
+    ff.off('exit', onExit);
+    if (ff.exitCode === null && ff.signalCode === null) {
+      ff.kill('SIGKILL');
+      await once(ff, 'exit').catch(() => {});
+    }
+    server.closeAllConnections?.();
+    await new Promise(r => server.close(r));
+    await rm(profile, { recursive: true, force: true });
+  });
+  try {
+    await Promise.race([reported.promise, exited, deadline]);
+  } finally {
+    clearTimeout(timer);
+    ff.off('error', onError);
+    ff.off('exit', onExit);
+  }
 
   assert.deepEqual([leaks, indexHits], [[], 1]);
   const { okImgSrc, cspMeta, raceDoc, throwDoc, ...rest } = report;

@@ -217,6 +217,14 @@ Modifications made in ProkBot Plus (2026-11-07 to 2026-12-13)
      unchanged (withBufferedToolStreamProgress in turn-continuity.mjs,
      model-common.mjs, model-session.mjs, openai-chat.mjs,
      openai-responses.mjs, anthropic-messages.mjs).
+   - Canonical tool-call ID normalization across OpenAI Chat, OpenAI Responses,
+     Anthropic Messages and turn-continuity: finite numeric wire and legacy
+     history tool-call IDs (including 0) normalize to canonical strings via
+     normalizeToolCallId at adapter and message-reading boundaries while
+     internal ToolCall and tool-order declarations enforce string IDs so
+     SendToUser ordering, buffered tool-stream progress, and turn-continuity
+     matching behave uniformly (model-common.mjs, openai-chat.mjs,
+     openai-responses.mjs, anthropic-messages.mjs, turn-continuity.mjs).
    - Webhook automation sync and rerun guard: read-only /internal/webhooks/state
      (without keys or prompts, polled at startup and every 30 s while idle)
      reconciles disabled and deleted webhooks against Bot-side automations and
