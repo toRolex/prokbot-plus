@@ -1,6 +1,9 @@
 # AGENTS.md：给接手本仓库的 AI
 
-ProkBot Plus 是 ProkBot（https://gitee.com/ahaduoduoduo/ProkBot ，基于提交 `3e9fe8c`）的修改版，公开在 https://github.com/ferretgeek/prokbot-plus 。
+本仓库是 `toRolex/prokbot-plus`（个人独立维护的非商业 fork），派生自 ProkBot Plus（https://github.com/ferretgeek/prokbot-plus ），其上游为 ProkBot（https://gitee.com/ahaduoduoduo/ProkBot ，基于提交 `3e9fe8c`）。
+
+- **远端与 PR 目标**：`origin` 指向 `toRolex/prokbot-plus`（默认推送与 `gh pr` 目标）；`upstream` 指向 `ferretgeek/prokbot-plus`（只读参考，`pushurl = no_push`）。**禁止向 `upstream` 推送或创建 PR。**
+- **TypeScript 源码树**：运行时、管理服务端、客户端桥接与补丁工具源码位于 `src/`（严格模式 TS），通过 `pnpm build:ts` 生成交付的 `.mjs`/`.js` 产物，CI 通过 `pnpm typecheck`、`pnpm lint:ts`、`pnpm check:generated` 校验一致性。不要手改 `.gitattributes` 标记为 `linguist-generated=true` 的生成文件。
 
 它做的事：
 - 把 Grok Bot 的服务端用 Docker 跑在用户自己的 x86_64 或 ARM64 Linux 上；Host 按架构构建，官方执行桌面固定为 amd64；
@@ -35,6 +38,7 @@ ProkBot Plus 是 ProkBot（https://gitee.com/ahaduoduoduo/ProkBot ，基于提�
 ## 常用命令
 
 ```sh
+pnpm typecheck && pnpm lint:ts && pnpm check:generated  # 检查 TS 类型、Biome 规范与生成产物一致性（改动 src/ 后先跑 pnpm build:ts）
 node ci/check-inputs.mjs                   # 离线检查固定版本、补丁清单和预编译外壳摘要
 python3 host/deploy.py --help              # 对外部署、备份与升级入口；不是容器内的 host/deploy/
 node --test "host/tests/*.test.mjs"        # 服务端（先 npm ci --prefix host/server --omit=dev --ignore-scripts）
