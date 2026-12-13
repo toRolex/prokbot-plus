@@ -93,7 +93,7 @@ You also need a model API with tool calling (and image input, if the Bot should 
 | Web client (browser, unofficial) | Nothing to install | Interface taken from the Windows **1.1.0** installer (recommended; 0.71.2 if it does not work), built once and uploaded to your Host |
 | Linux server | n/a | Host `d0a4baa`; Bot computer `9d2ac1b` (x86_64) |
 
-ProkBot Plus has its own version numbers; see the [latest release](https://github.com/ferretgeek/prokbot-plus/releases/latest). The upstream ProkBot baseline is `3e9fe8c`.
+ProkBot Plus has its own version numbers; see the [latest release](https://github.com/toRolex/prokbot-plus/releases/latest). The upstream ProkBot baseline is `3e9fe8c`.
 <!-- client-versions:end -->
 
 | Client | Requirements | Notes |
@@ -115,14 +115,16 @@ ProkBot Plus has its own version numbers; see the [latest release](https://githu
 The easiest way: send this to an AI that can run commands (Claude Code, Codex, Cursor and the like):
 
 ```text
-Please deploy ProkBot Plus for me: https://github.com/ferretgeek/prokbot-plus
+Please deploy ProkBot Plus for me: https://github.com/toRolex/prokbot-plus
 First read docs/AI-INSTALL.en.md in the repository in full, then follow its steps exactly.
 Ask about my machines, any existing instance, model and access method. Run doctor first. Never remove volumes, disclose keys or treat container startup as acceptance. Verify a two-turn client chat and a desktop action at the end.
 ```
 
 To do it yourself, follow the [deployment guide](docs/AI-INSTALL.en.md): on the server run `doctor` → `init` → `up` → `status`, then set up the model and create a pairing code on the admin page, and connect with a client.
 
-The [latest release](https://github.com/ferretgeek/prokbot-plus/releases/latest) has seven tool packages: Host, Windows, Mac, Linux, iOS, Android and web client. Download the one you need. The packages contain no official programs; you build the clients on your own computer from the official installers.
+Find Nightly builds on the [releases page](https://github.com/toRolex/prokbot-plus/releases). Latest becomes available after the first Stable release.
+
+The [latest release](https://github.com/toRolex/prokbot-plus/releases/latest) has seven tool packages: Host, Windows, Mac, Linux, iOS, Android and web client. Download the one you need. The packages contain no official programs; you build the clients on your own computer from the official installers.
 
 ## Compared with official Grok Bot
 
@@ -154,7 +156,7 @@ Each platform has its own README under `host/`, `windows/`, `mac/`, `linux/`, `a
 ## Community
 
 - Discussion and release posts are on [LINUX DO](https://linux.do);
-- report bugs as [issues](https://github.com/ferretgeek/prokbot-plus/issues) and security problems privately as described in [SECURITY.md](SECURITY.md);
+- report bugs as [issues](https://github.com/toRolex/prokbot-plus/issues) and security problems privately as described in [SECURITY.md](SECURITY.md);
 - see [CONTRIBUTING.md](CONTRIBUTING.md) to contribute.
 
 <a id="license-and-notices"></a>

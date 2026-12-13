@@ -93,7 +93,7 @@ Grok Bot 是 xAI 的 AI 助手应用。它的 Bot 除了聊天，还有自己的
 | 网页版（浏览器，非官方） | 不用安装 | 界面取自 Windows **1.1.0** 安装包（推荐；用不了再用 0.71.2），生成后上传到你的 Host |
 | Linux 服务端 | 不适用 | Host `d0a4baa`；Bot 的电脑 `9d2ac1b`（x86_64） |
 
-ProkBot Plus 自己的版本号见[最新发布](https://github.com/ferretgeek/prokbot-plus/releases/latest)；上游 ProkBot 基线是 `3e9fe8c`。
+ProkBot Plus 自己的版本号见[最新发布](https://github.com/toRolex/prokbot-plus/releases/latest)；上游 ProkBot 基线是 `3e9fe8c`。
 <!-- client-versions:end -->
 
 | 客户端 | 系统要求 | 说明 |
@@ -115,14 +115,16 @@ ProkBot Plus 自己的版本号见[最新发布](https://github.com/ferretgeek/p
 最省事：把下面这段发给一个能执行命令的 AI（Claude Code、Codex、Cursor 等）：
 
 ```text
-请帮我部署 ProkBot Plus：https://github.com/ferretgeek/prokbot-plus
+请帮我部署 ProkBot Plus：https://github.com/toRolex/prokbot-plus
 先完整阅读仓库里的 docs/AI-INSTALL.md，然后严格按里面的步骤做。
 先问我现有机器、是否已有实例、模型和访问方式。先运行 doctor；不要删除数据卷、公开密钥或把容器启动当成验收。最后用客户端验证两轮聊天和桌面操作。
 ```
 
 自己动手就照着[部署手册](docs/AI-INSTALL.md)做：服务器上 `doctor` → `init` → `up` → `status`，然后在管理页填模型、生成配对码，用客户端连接。
 
-[最新版本](https://github.com/ferretgeek/prokbot-plus/releases/latest)提供 Host、Windows、Mac、Linux、iOS、Android、网页版七个工具包，下载需要的那个。工具包里没有官方程序，客户端要在你自己的电脑上用官方安装包生成。
+[所有版本](https://github.com/toRolex/prokbot-plus/releases)包含 Nightly 预发布版。首个 Stable 发布后才有 Latest 下载入口。
+
+[最新版本](https://github.com/toRolex/prokbot-plus/releases/latest)提供 Host、Windows、Mac、Linux、iOS、Android、网页版七个工具包，下载需要的那个。工具包里没有官方程序，客户端要在你自己的电脑上用官方安装包生成。
 
 ## 和官方比
 
@@ -154,7 +156,7 @@ ProkBot Plus 自己的版本号见[最新发布](https://github.com/ferretgeek/p
 ## 交流
 
 - 交流和发布帖在 [LINUX DO](https://linux.do)；
-- bug 请提 [Issue](https://github.com/ferretgeek/prokbot-plus/issues)，安全问题按 [SECURITY.md](SECURITY.md) 私下报告；
+- bug 请提 [Issue](https://github.com/toRolex/prokbot-plus/issues)，安全问题按 [SECURITY.md](SECURITY.md) 私下报告；
 - 参与贡献请看 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## 许可与声明

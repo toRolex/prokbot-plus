@@ -66,6 +66,6 @@ jobs:
         shell: bash
         run: |
           uv run --no-project --python 3.12 python -B -m unittest discover -s ios/tools/hbc98/tests
-          for script in ios/tests/ios-{release,signing,pairing-credentials,app-intents-source,pages-rpc}.test.py ci/{test_release_packages,official-channels-notes.test}.py; do
+          for script in ios/tests/ios-{release,signing,pairing-credentials,app-intents-source,pages-rpc}.test.py ci/{test_release,test_release_packages,official-channels-notes.test}.py; do
             uv run --no-project --python 3.12 python -B "$script"
           done
