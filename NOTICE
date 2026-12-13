@@ -15,34 +15,37 @@ modifications below. The noncommercial conditions also apply to everything
 ProkBot Plus adds; none of it is offered under terms that allow commercial use.
 CHANGELOG.md lists the changes by release.
 
-Unreleased modifications
-------------------------
-Host: per-Bot access control for manually configured remote MCP connectors,
-including the administration form, Runner visibility and tool call enforcement.
-
-Modifications made in ProkBot Plus (2026-11-07 to 2026-12-07)
+Modifications made in ProkBot Plus (2026-11-07 to 2026-12-13)
 --------------------------------------------------------------
 
 1. Windows x64 client (new)
    - windows/: patcher, recipes, per-user installer source (Go), prebuilt
      grokbot-tailcat.exe and installer stub, tests. The patcher builds from
-     the official Windows 1.7.0 installer by default and from 1.6.0 / 1.4.0 /
-     1.3.0 / 1.2.3 / 1.1.0 / 0.71.2 as fallbacks; inputs.mjs recognizes an
-     input by size and SHA-256.
+     the official Windows 1.11.1 installer by default and from 1.11.0 /
+     1.10.2 / 1.10.1 / 1.10.0 / 1.9.0 / 1.7.0 / 1.6.0 / 1.4.0 / 1.3.0 /
+     1.2.3 / 1.1.0 / 0.71.2 as fallbacks; inputs.mjs recognizes an input
+     by size and SHA-256.
    - windows/tools/desktop-recipes/: generator, anchored edit list and the
-     project code appended to original modules, producing the 1.7.0 recipes
+     project code appended to original modules, producing the 1.11.1 recipes
      for Windows x64, macOS ARM64, macOS Intel, Linux x64 and Linux ARM64
-     from the user's own original package. The 1.6.0 recipes come from the
-     same tool at commit 5a1d168, the 1.4.0 recipes at commit f3d604b, the
-     1.3.0 recipes at commit e31358d, the 1.2.3 recipes at commit 41c836b
-     and the 1.1.0 recipes at commit 8c1fcd1;
-     the 0.71.2 recipes were ported from the earlier macOS 0.71.2 recipes.
+     from the user's own original package. The 1.11.0 recipes come from the
+     same tool at commit 83226f6, the 1.10.2 recipes at commit 0dc6b27, the
+     1.10.1 recipes at commit 2cc764c, the 1.10.0 recipes at commit 5961585,
+     the 1.9.0 recipes at commit a324a22, the
+     1.7.0 recipes at commit ede6e47, the
+     1.6.0 recipes at commit 5a1d168, the
+     1.4.0 recipes at commit f3d604b, the 1.3.0 recipes at commit e31358d,
+     the 1.2.3 recipes at commit 41c836b and the 1.1.0 recipes at commit
+     8c1fcd1; the 0.71.2 recipes were ported from the earlier macOS 0.71.2
+     recipes.
    - windows/patchers/desktop/original.mjs: extraction of the official
      installer, shared with the Android and web client builders.
    - The installer tracks the files it owns, supports side-by-side migration
      of legacy installs and preserves occupied Start menu and URL entries.
 
 2. Shared desktop client (mac/clients/desktop/)
+   - main.mjs: identifies the local workspace on coordinator ports so
+     account-scoped requests such as question card answers reach the Host.
    - Cross-platform changes shared by the macOS, Windows and Linux clients:
      platform.mjs, main.mjs, connection.mjs, settings.mjs, sounds.mjs,
      connect.css, native-provider.mjs, codex-bridge.mjs, codex-process.mjs,
@@ -136,6 +139,9 @@ Modifications made in ProkBot Plus (2026-11-07 to 2026-12-07)
      recovered-host-execution.mjs).
    - Host context-cache tests wait for the observed entry to reach disk
      before checking its value and visibility after restart.
+   - A stream that drops after only reasoning, encrypted reasoning or a
+     reasoning signature still moves to the next fallback; once text or a
+     tool call has been produced it never does (model-session.mjs).
 
 6. Auto review, web and image tools
    - Auto review can use a dedicated model profile and reasoning effort
@@ -196,6 +202,17 @@ Modifications made in ProkBot Plus (2026-11-07 to 2026-12-07)
      so a slow summary that keeps streaming is no longer cut and restarted as
      a first-token stall; nothing reaches the chat and retry state is
      unchanged (withSummaryStreamProgress in turn-continuity.mjs).
+   - Non-whitespace buffered tool-call argument deltas for identified tool
+     calls on the main agent session re-arm the original turn first-token
+     deadline through a private callback on the stream result (at most once per
+     second, before any visible output is produced), so active tool-call
+     streaming across OpenAI Chat, OpenAI Responses and Anthropic Messages is
+     not falsely cut as a first-token stall while tool calls still wait for the
+     terminal marker and heartbeats, empty metadata, whitespace-only deltas,
+     unidentified or duplicate start frames, and real stalls keep timing out
+     unchanged (withBufferedToolStreamProgress in turn-continuity.mjs,
+     model-common.mjs, model-session.mjs, openai-chat.mjs,
+     openai-responses.mjs, anthropic-messages.mjs).
    - Webhook automation sync and rerun guard: read-only /internal/webhooks/state
      (without keys or prompts, polled at startup and every 30 s while idle)
      reconciles disabled and deleted webhooks against Bot-side automations and
@@ -243,6 +260,28 @@ Modifications made in ProkBot Plus (2026-11-07 to 2026-12-07)
      preserve concurrent instruction edits (host/server/connectors-store.mjs,
      host/server/connectors.mjs, host/server/applications.mjs,
      host/server/plugins.mjs, host/server/index.mjs).
+   - Per-Bot access for manually configured remote MCP connectors
+     (allowedBotIds: null for every Bot, a list for the listed Bots): the
+     admin form, PATCH /admin/api/apps/:id and /admin/api/bot-roster
+     (host/server/), the internal bot-access policy and the 403 check on
+     internal call; host/runtime/mcp-bot-access.mjs wraps SandAgentRunner so
+     turn-start tool discovery, mcp_status, custom instructions and the Bot's
+     own app management tools only show permitted connectors, subagents
+     inherit the parent's filtered view, and executors check the caller's
+     agentId again (host/runtime/host-mcp.mjs, host-mcp-remote.mjs,
+     recovered-host-execution.mjs).
+   - Per-Bot visibility for shared private skills (workflows/) and Host
+     skills (allowedBotIds stored in skill-bot-access.json, defaulting to null
+     for every Bot): host/server/skill-bot-access.mjs, skill-markdown.mjs
+     frontmatter name/description extraction, admin-only APIs
+     (/admin/api/private-skills, /admin/api/bots/:id/skills, PATCH
+     /admin/api/skills/:id), internal removal cleanup
+     (/internal/skill-bot-access/remove-workflow), bilingual admin Skills page
+     updates (host/server/public/skills.js), and runtime Runner
+     (skillStore + agentState)/expandSkillReferences/Gateway/SSE filtering in
+     host/runtime/skill-bot-access.mjs (recovered-host-execution.mjs, host.mjs).
+     Startup cleanup drops a private skill's scope only after its folder is
+     deleted, and logs instead of failing.
 
 8. Linux deployment, ARM64, backup and recovery
    - host/deploy.py and host/release/: one operator entry point for checks,
@@ -385,6 +424,15 @@ Modifications made in ProkBot Plus (2026-11-07 to 2026-12-07)
       error; and keep live session activity populated at turn start and across
       mid-turn SendToUser updates so clients consistently display working state.
     - Contributed by @jun9100 (GitHub pull request #18).
+    - When no unreported tool result or failed send follows the turn's last
+      successful SendToUser, the delivery counts for that step although the
+      original sand_send_message_delivery_owed rollout gate is off, so an
+      empty or reasoning-only ending after a reply no longer draws a "Please
+      continue" retry. A Task the tool reports as running in the background
+      (read inside the default spotlight fence) is not unreported work for
+      in-step retries, visibility reminders or closing nudges; synchronous
+      Task output, failed launches and parallel work still are (reported in
+      issues #49 and #50).
 
 21. Model context and reasoning-effort sync with overflow self-healing.
     - host/runtime/model-specs.mjs (new), model-context-cache.mjs (new),
@@ -631,6 +679,218 @@ Modifications made in ProkBot Plus (2026-11-07 to 2026-12-07)
       covers them and keeps the new cloud actions unimplemented.
     - ci/release-packages.py requires the 1.6.0 fallback files;
       ci/official-snapshot.json records the official 1.7.0 channels.
+
+35. Desktop 1.9.0 (Windows x64, macOS ARM64 / Intel, Linux x64 / ARM64).
+    - windows/tools/desktop-recipes/spec.mjs and extensions/ re-anchor every
+      edit on the official 1.9.0 modules with the same behavior as for 1.7.0.
+      1.9.0 moves the account card and the auto-review rules of Settings >
+      General into their own modules, so the account card edits and the
+      connection dialog (extensions/account-section.js, split from
+      general-pane.js) and the auto-review edits follow them; the added
+      Computer and Updates code imports the settings row, button and section
+      by their exported names. build.mjs generates the 1.9.0 recipes and
+      notification policies of all five targets from the user's own
+      original packages.
+    - windows/patchers/desktop/ pins the official 1.9.0 by default and keeps
+      1.7.0 (windows/patchers/desktop/1.7.0/, recipes generated at commit
+      ede6e47), 1.6.0, 1.4.0, 1.3.0, 1.2.3, 1.1.0 and 0.71.2 as fallbacks.
+      The Mac and Linux patchers pin the official 1.9.0; native-helper.mjs
+      accepts the 1.9.0 universal CUGrokBotService helper at its new Team ID
+      offsets.
+    - mac/clients/desktop/local-services.mjs and connectors.mjs answer the
+      computer proxy, team tailnet, personal exit node and team marketplace
+      reads of 1.9.0 with the values the official main process returns
+      without a cloud service for them, and openChangelog opens the official
+      release notes page; mac/tests/desktop-ipc-contract.test.mjs covers them
+      and keeps the new cloud actions unimplemented.
+    - linux/patchers/desktop/patch.mjs help text, ci/release-packages.py
+      (requires the 1.7.0 fallback files) and ci/official-snapshot.json
+      (records the official 1.9.0 channels).
+
+36. Desktop 1.10.0 (Windows x64, macOS ARM64 / Intel, Linux x64 / ARM64).
+    - windows/tools/desktop-recipes/spec.mjs and extensions/ re-anchor every
+      edit on the official 1.10.0 modules with the same behavior as for
+      1.9.0. The macOS ARM64 renderer of 1.10.0 is minified separately, so
+      spec.mjs gives its anchors with by(main, macArm64); the appended code
+      imports the button, toggle, dialog and type styles by each build's
+      exported names, and the library extension receives its module's React
+      and JSX runtime as GrokReact and GrokJsx. The Bot library limits now
+      live in index.eager-platform and the call settings in the new call
+      popover module. build.mjs generates the 1.10.0 recipes and
+      notification policies of all five targets from the user's own
+      original packages.
+    - windows/patchers/desktop/ pins the official 1.10.0 by default and keeps
+      1.9.0 (windows/patchers/desktop/1.9.0/, recipes generated at commit
+      a324a22), 1.7.0, 1.6.0, 1.4.0, 1.3.0, 1.2.3, 1.1.0 and 0.71.2 as
+      fallbacks. The Mac and Linux patchers pin the official 1.10.0;
+      native-helper.mjs accepts the 1.10.0 universal CUGrokBotService helper
+      at its new Team ID offsets.
+    - mac/clients/desktop/local-services.mjs answers wireCall, which 1.10.0
+      uses instead of about 35 named main-edge methods: the Bot library list
+      and delete go to the Host, the per-user store, Bot page, meetings, app
+      secrets and team list get the official empty answers, and every other
+      route is unserved. The local account reports an accountGeneration,
+      which 1.10.0 requires before it sends any wire call;
+      referenceWirePhotos and relayDesktopEdgeFailure get no-op answers.
+      mac/tests/desktop-ipc-contract.test.mjs covers them, and
+      mac/tests/desktop-inputs.test.mjs compares the two Mac recipe sets
+      apart from minified names.
+    - linux/patchers/desktop/patch.mjs help text, ci/release-packages.py
+      (requires the 1.9.0 fallback files) and ci/official-snapshot.json
+      (records the official 1.10.0 channels).
+
+37. Skill invocation and versioned Box copies.
+    - Host library COPY/ADD recipes carry the invocation flag through
+      workflow import, storage and template export, and into the existing
+      model-catalog filter for workflows and managed skills.
+    - Host runtime and server use one materialized skill snapshot for the
+      turn's catalog and Box files, and safely reclaim retired Box copies
+      (once per directory and Host process, with a five-minute wait after
+      a failed cleanup).
+    - host-library-provenance.json and the reliability manifest status
+      record the new library edits.
+    - The server uses the yaml package (ISC) to read SKILL.md frontmatter.
+
+38. Desktop 1.10.1 (Windows x64, macOS ARM64 / Intel, Linux x64 / ARM64).
+    - windows/tools/desktop-recipes/spec.mjs and extensions/ re-anchor every
+      edit on the official 1.10.1 modules with the same behavior as for
+      1.10.0. 1.10.1 minifies the five renderers alike, so spec.mjs drops
+      the by(main, macArm64) split; the appended code imports the button,
+      toggle, dialog and type styles by their 1.10.1 exported names, and the
+      Bot settings extension renders the renamed single-line Bot field.
+      build.mjs generates the 1.10.1 recipes and notification policies of
+      all five targets from the user's own original packages.
+    - windows/patchers/desktop/ pins the official 1.10.1 by default and keeps
+      1.10.0 (windows/patchers/desktop/1.10.0/, recipes generated at commit
+      5961585), 1.9.0, 1.7.0, 1.6.0, 1.4.0, 1.3.0, 1.2.3, 1.1.0 and 0.71.2
+      as fallbacks. The Mac and Linux patchers pin the official 1.10.1;
+      native-helper.mjs accepts the 1.10.1 universal CUGrokBotService helper.
+    - mac/tests/desktop-inputs.test.mjs compares the two Mac recipe sets
+      exactly again; linux/patchers/desktop/patch.mjs help text,
+      ci/release-packages.py (requires the 1.10.0 fallback files) and
+      ci/official-snapshot.json (records the official 1.10.1 channels).
+39. Native .cursor-plugin channel and generic plugin subagent loader.
+    - host/server/cursor-plugins.mjs (new), cursor-plugins-api.mjs (new),
+      admin-extensions.mjs, index.mjs and host/tools/host-admin.mjs:
+      import .cursor-plugin/plugin.json packages via the admin API and CLI
+      (retaining current and previous versions per plugin), parse YAML
+      frontmatter fail-closed with the yaml package, preserve full directory
+      trees read-only under host-data/plugins/cursor-plugins/<id>/<rev12>/
+      (with retired-revision grace retention), publish only cache.json under
+      host-data/plugin-skills/ for FileSkillStore, and store Host-only
+      accounting, locks, and manifests under <GROKBOT_DATA_DIR>/cursor-plugins-state/.
+    - host/runtime/cursor-plugin-files.mjs (new), host-skills.mjs,
+      host-library-files.mjs, cursor-plugin-subagents.mjs (new) and
+      recovered-harness.mjs: reuse the read-only host-data/plugins mount on
+      same-machine Boxes or sync checksum-verified, O_NOFOLLOW FD-anchored
+      plugin trees via uploaded manifests to /home/box/.grokbot-plugins/<id>-<rev12>/
+      (0555 dirs / 0444 files, revision-cached with a per-turn stat and
+      seal check that re-verifies changed or deleted copies, fail-open on Box sync errors,
+      idle-only reclamation) on remote/unmounted Boxes with per-turn pinned
+      skill snapshots and filePath rewriting, and generically register plugin
+      agents/*.md (checked against built-in subagent names from the pinned
+      Harness bindings) into every Bot's customSubagents with inherited model
+      routing, Box-readable plugin roots, and strict read-only tool allowlist
+      enforcement.
+
+40. Desktop 1.10.2 (Windows x64, macOS ARM64 / Intel, Linux x64 / ARM64).
+    - windows/tools/desktop-recipes/spec.mjs and extensions/update-view.js
+      point at the official 1.10.2 modules. The renderer is the same code
+      as 1.10.1, so its anchors and the names the appended code uses stay;
+      the reminified main-app.cjs copy is cut at its renamed handoff
+      statement and exports the passkey functions under their 1.10.2 names.
+      build.mjs generates the 1.10.2 recipes and notification policies of
+      all five targets from the user's own original packages.
+    - windows/patchers/desktop/ pins the official 1.10.2 by default and keeps
+      1.10.1 (windows/patchers/desktop/1.10.1/, recipes generated at commit
+      2cc764c), 1.10.0, 1.9.0, 1.7.0, 1.6.0, 1.4.0, 1.3.0, 1.2.3, 1.1.0 and
+      0.71.2 as fallbacks. The Mac and Linux patchers pin the official
+      1.10.2; native-helper.mjs accepts the 1.10.2 universal CUGrokBotService
+      helper.
+    - linux/patchers/desktop/patch.mjs help text, ci/release-packages.py
+      (requires the 1.10.1 fallback files), ci/official-snapshot.json
+      (records the official 1.10.2 channels) and the tests that name the
+      pinned versions.
+
+41. Desktop 1.11.0 (Windows x64, macOS ARM64 / Intel, Linux x64 / ARM64).
+    - windows/tools/desktop-recipes/spec.mjs and the extensions point at the
+      official 1.11.0 modules, which are reminified (one minification for
+      all five renderers): every anchor, the names of the shared styles the
+      added code imports, the module-local names it uses (the app module's
+      JSX runtime and its Bot title and instruction fields) and the four
+      main-process copies follow the new names; the Mac coordinator names
+      its relying-party reader differently, so the spec picks it per
+      platform. The realtime-call patch replaces the new per-call harness
+      factory. build.mjs generates the 1.11.0 recipes and notification
+      policies of all five targets from the user's own original packages.
+    - mac/clients/desktop/local-services.mjs answers the wire routes
+      box:getHostSettings / box:setHostSettings, through which 1.11.0 reads
+      and saves pinned Bots and sidebar sections, from the Host settings
+      (as the 1.10 get/setHostPinnedAgents and get/setHostSidebarSections
+      methods did), and answers ListGrokBotAgentSkills with an empty list.
+      browser-providers.mjs passes the original account chooser of 1.11.0
+      to the passkey signer, which asks for it when a security key holds
+      several accounts for a site.
+    - windows/patchers/desktop/ pins the official 1.11.0 by default and keeps
+      1.10.2 (windows/patchers/desktop/1.10.2/, recipes generated at commit
+      0dc6b27) and the earlier versions as fallbacks. The Mac and Linux
+      patchers pin the official 1.11.0; native-helper.mjs accepts the
+      1.11.0 universal CUGrokBotService helper at its new Team ID offsets.
+    - linux/patchers/desktop/patch.mjs help text, ci/release-packages.py
+      (requires the 1.10.2 fallback files), ci/official-snapshot.json
+      (records the official 1.11.0 channels) and the tests that name the
+      pinned versions or cover the new routes.
+
+42. Desktop 1.11.1 (Windows x64, macOS ARM64 / Intel, Linux x64 / ARM64).
+    - windows/tools/desktop-recipes/spec.mjs and extensions/update-view.js
+      point at the official 1.11.1 modules. The renderer changes only in
+      two official spots that no anchor touches, so its anchors and the
+      names the appended code uses stay; the partly reminified main-app.cjs
+      copy exports the function that finishes a passkey prompt under its
+      1.11.1 name. build.mjs generates the 1.11.1 recipes and notification
+      policies of all five targets from the user's own original packages.
+    - windows/patchers/desktop/ pins the official 1.11.1 by default and keeps
+      1.11.0 (windows/patchers/desktop/1.11.0/, recipes generated at commit
+      83226f6) and the earlier versions as fallbacks. The Mac and Linux
+      patchers pin the official 1.11.1; native-helper.mjs accepts the
+      1.11.1 universal CUGrokBotService helper.
+    - linux/patchers/desktop/patch.mjs help text, ci/release-packages.py
+      (requires the 1.11.0 fallback files), ci/official-snapshot.json
+      (records the official 1.11.1 channels) and the tests that name the
+      pinned versions.
+
+43. .cursor-plugin client UI projection and Host admin management UI.
+    - host/server/connectors-store.mjs, cursor-plugins.mjs, index.mjs,
+      connectors.mjs and connectors-mobile.mjs: assign a disjoint numeric ID
+      range (cursorPluginNumericId in [0x40000000, 0x4fffffff]), separate admin
+      enabled from client installed (materializing enabled && installed only and
+      hiding disabled packages from clients with HTTP 404), project
+      admin-enabled .cursor-plugin packages into desktop/web and mobile plugin
+      APIs as 0-connector cards (visible skills first, mobile subagents: [])
+      without leaking into MCP runtime paths, map client install/uninstall to
+      installed, and reject MCP-only methods with HTTP 400.
+    - host/server/public/cursor-plugins.js (new), apps.js, pages.css and
+      locales-en.js: add a bilingual Cursor plugins section inside the admin
+      Apps panel (list, collapsible details, admin toggle, client-removed badge
+      and re-add action, restore, resync, delete, directory/JSON import with
+      preview) plus unit and Playwright tests.
+    - host/tools/host-admin.mjs: cursor-plugin-update accepts --installed to
+      re-add a package that a client removed.
+
+44. Incremental TypeScript migration and test maintenance.
+    - src/ contains strict TypeScript sources for all three model API
+      adapters, routing, streaming sessions, auto-review, storage, admin
+      authentication, OAuth and MCP connectors, webhooks, voice, Host
+      supervision and administration, desktop services, Android and Web
+      bridges, platform patchers and release input checks.
+      The platform packages retain JavaScript entry points. The shared
+      notification and Tailcat modules have a single source for both packages.
+    - Model adapters validate streamed content and retain fallback behavior
+      for malformed Chat lists. The web uploader checks the Host's final state.
+    - CI checks generated files and regression suites. Host, desktop,
+      Android and iOS tests share fixtures and exercise runtime behavior.
+    - host/release/data_init.py uses a directory descriptor for ownership
+      and mode changes on Linux builds without no-follow chmod support.
 
 Upstream ProkBot changes incorporated
 -------------------------------------

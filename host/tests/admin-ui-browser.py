@@ -46,10 +46,13 @@ class AdminUI(unittest.TestCase):
         cls.addClassCleanup(cls.browser.close)
 
     def start(self, view='overview', *, mobile=False, locale='en-US', initial='ready', authenticated=True, demo_bot=False,
-              legacy=None, skills=None, apps=None):
+              legacy=None, skills=None, private_skills=None, apps=None, cursor_plugins=None):
         self.mode, self.authenticated, self.reply = initial, authenticated, 'ok'
         self.demo_bot, self.legacy, self.saved, self.skills = demo_bot, legacy, None, skills or []
+        self.private_skills = private_skills or []
         self.apps = {app['id']: app for app in (apps or [])}
+        self.cursor_plugins = [dict(item) for item in (cursor_plugins or [])]
+        self.cursor_plugin_preview, self.cursor_plugin_published, self.cursor_plugin_syncs = None, None, 0
         self.resolve_calls, self.sync_settings_saved, self.observed_cleared = [], None, []
         self.requests, self.unexpected = [], []
         viewport = {'width': 390, 'height': 844} if mobile else {'width': 1440, 'height': 940} if view == 'model' else {'width': 1280, 'height': 900}
@@ -167,20 +170,89 @@ class AdminUI(unittest.TestCase):
                 'endpoint': 'https://voice.example.invalid', 'model': 'demo', 'voice': 'demo', 'speed': 1},
                 'selection': {'enabled': True, 'candidates': []}},
             'media': {'defaults': {}}, 'web-services': {'defaults': {}}, 'harness': {}, 'skills': self.skills,
-            'apps': {'apps': list(self.apps.values())}, 'network': {'enabled': False}, 'execution': {'enabled': False, 'url': '', 'name': 'Demo node'},
+            'private-skills': self.private_skills,
+            'apps': {'apps': list(self.apps.values())}, 'cursor-plugins': self.cursor_plugins,
+            'network': {'enabled': False}, 'execution': {'enabled': False, 'url': '', 'name': 'Demo node'},
             'federation': {'peers': []}, 'webhooks': [], 'sharing': [],
             'model/routing-log': {'items': []}, 'model': model}
+        if key in ('cursor-plugins/preview', 'cursor-plugins') and req.method == 'POST':
+            body = req.post_data_json or {}
+            files = body.get('files') or []
+            manifest = json.loads(next((f['content'] for f in files if f.get('path') == '.cursor-plugin/plugin.json'), '{}'))
+            plugin_id = body.get('id') or manifest.get('name') or 'imported-plugin'
+            existing = next((i for i in self.cursor_plugins if i['id'] == plugin_id), None)
+            skills = [{'id': f'plugin-{plugin_id}-{n}', 'name': f'skill-{n}', 'description': 'Imported', 'disableModelInvocation': False}
+                      for n, f in enumerate(files, 1) if f.get('path', '').endswith('SKILL.md')]
+            summary = {'id': plugin_id, 'name': manifest.get('name', plugin_id), 'displayName': manifest.get('displayName', plugin_id),
+                       'version': manifest.get('version', '1.0.0'), 'description': manifest.get('description', ''), 'source': 'api',
+                       'enabled': existing['enabled'] if existing else True,
+                       'installed': existing.get('installed', True) if existing else True,
+                       'current': 'fedcba9876543210',
+                       'installPath': f'/data/host-data/plugins/cursor-plugins/{plugin_id}/fedcba987654',
+                       'skillCount': len(skills), 'visibleSkillCount': len(skills), 'hiddenSkillCount': 0, 'agentCount': 0,
+                       'skills': skills, 'agents': [], **({'previous': existing['current']} if existing else {})}
+            if key == 'cursor-plugins/preview':
+                self.cursor_plugin_preview = body
+                return route.fulfill(json={**summary, 'fileCount': len(files),
+                                           'files': [{'path': f['path'], 'bytes': len(f.get('content', '')), 'sha256': '0' * 64} for f in files]})
+            self.cursor_plugin_published = body
+            self.cursor_plugins = [i for i in self.cursor_plugins if i['id'] != plugin_id] + [summary]
+            return route.fulfill(status=201, json=summary)
+        if key == 'cursor-plugins/sync' and req.method == 'POST':
+            self.cursor_plugin_syncs += 1
+            return route.fulfill(json=self.cursor_plugins)
+        if key.startswith('cursor-plugins/'):
+            plugin_id = key.removeprefix('cursor-plugins/')
+            entry = next((i for i in self.cursor_plugins if i['id'] == plugin_id), None)
+            if entry is None:
+                return route.fulfill(status=404, json={'error': 'Cursor plugin not found'})
+            if req.method == 'PATCH':
+                self.saved = req.post_data_json or {}
+                if 'enabled' in self.saved:
+                    entry['enabled'] = self.saved['enabled']
+                if 'installed' in self.saved:
+                    entry['installed'] = self.saved['installed']
+                if self.saved.get('restore') == 'previous' and entry.get('previous'):
+                    entry['current'], entry['previous'] = entry['previous'], entry['current']
+                    entry['installPath'] = f"/data/host-data/plugins/cursor-plugins/{plugin_id}/{entry['current'][:12]}"
+            elif req.method == 'DELETE':
+                self.cursor_plugins = [i for i in self.cursor_plugins if i['id'] != plugin_id]
+                return route.fulfill(json={'ok': True})
+            return route.fulfill(json=entry)
         if key.startswith('apps/') and key[5:] in self.apps:
             app = self.apps[key[5:]]
             if req.method in ('PUT', 'PATCH'):
                 self.saved = req.post_data_json
                 app.update(self.saved)
             return route.fulfill(json=app)
+        if key.startswith('private-skills/'):
+            skill_id = key.removeprefix('private-skills/')
+            entry = next((item for item in self.private_skills if item['id'] == skill_id), None)
+            if entry is None:
+                return route.fulfill(status=404, json={'error': 'Skill not found'})
+            if req.method == 'PATCH':
+                self.saved = req.post_data_json
+                entry.update(self.saved)
+            return route.fulfill(json=entry)
+        if key == 'skills' and req.method == 'POST':
+            self.saved = req.post_data_json
+            entry = next((item for item in self.skills if item['id'] == self.saved['id']), None)
+            if entry is not None:
+                entry.update({k: v for k, v in self.saved.items() if k in ('name', 'description', 'allowedBotIds')})
+                return route.fulfill(status=201, json=entry)
+            created = {'id': self.saved['id'], 'source': 'host', 'enabled': True, 'current': '99999999abcd',
+                       'name': self.saved['name'], 'description': self.saved['description'],
+                       'allowedBotIds': self.saved.get('allowedBotIds')}
+            self.skills.append(created)
+            return route.fulfill(status=201, json=created)
         if key.startswith('skills/'):
             skill_id = key.removeprefix('skills/')
             entry = next((item for item in self.skills if item['id'] == skill_id), None)
             if entry is None:
                 return route.fulfill(status=404, json={'error': 'Skill not found'})
+            if req.method == 'PATCH':
+                self.saved = req.post_data_json
+                entry.update(self.saved)
             return route.fulfill(json={**entry, 'content': {
                 'id': entry['id'], 'name': entry['name'], 'description': entry['description'],
                 'requiresTools': [], 'files': [{'path': 'SKILL.md', 'encoding': 'utf8', 'content': '# Demo\n'}],
@@ -603,6 +675,134 @@ class AdminUI(unittest.TestCase):
                 options = page.locator('#sharing-select-form select[name=skill] option')
                 expect(options).to_have_count(3)
                 self.assertEqual(options.all_text_contents(), [expected_host_title, expected_app_title, 'My Custom Skill'])
+
+    def test_skills_bot_access(self):
+        page = self.start(view='skills', demo_bot=True, private_skills=[{
+            'id': 'finance-report', 'name': 'Finance Report', 'description': 'Weekly summary',
+            'source': 'workflow', 'allowedBotIds': ['retired'],
+        }], skills=[{
+            'id': 'code-review', 'source': 'host', 'enabled': True, 'current': '12345678abcd',
+            'name': 'Code Review', 'description': 'PR checklist', 'allowedBotIds': None,
+        }])
+        private_row = page.locator('[data-private-skill-id=finance-report]')
+        expect(private_row).to_contain_text('1 Bot only')
+        private_row.get_by_role('button', name=re.compile('Allowed Bots')).click()
+        pform = page.locator('#private-skill-access-form')
+        expect(pform.get_by_label(re.compile('Not in current Bot list'))).to_be_checked()
+        pform.get_by_label(re.compile('Not in current Bot list')).uncheck()
+        pform.get_by_label(re.compile('Research Bot')).check()
+        pform.locator('[type=submit]').click()
+        expect(pform).to_be_hidden()
+        self.assertEqual(self.saved, {'allowedBotIds': ['demo-bot']})
+        self.assertIn(('PATCH', 'private-skills/finance-report'), self.requests)
+        expect(private_row).to_contain_text('1 Bot only')
+
+        # Host skill scope-only edit uses PATCH rather than publishing a duplicate version.
+        host_row = page.locator('[data-skill-id=code-review]')
+        expect(host_row).to_contain_text('All Bots')
+        host_row.get_by_role('button', name=re.compile('Edit')).click()
+        sform = page.locator('#skill-form')
+        sform.get_by_role('radio', name='Selected Bots only').check()
+        sform.get_by_label(re.compile('Research Bot')).check()
+        sform.locator('[type=submit]').click()
+        expect(sform).to_be_hidden()
+        self.assertEqual(self.saved, {'allowedBotIds': ['demo-bot']})
+        self.assertIn(('PATCH', 'skills/code-review'), self.requests)
+        expect(host_row).to_contain_text('1 Bot only')
+
+        # Adding/re-importing an existing restricted Host skill with default "All Bots" must NOT send allowedBotIds: null.
+        page.locator('#skill-new').click()
+        expect(sform).to_be_visible()
+        sform.locator('input[name=id]').fill('code-review')
+        sform.locator('input[name=name]').fill('Code Review v2')
+        sform.locator('input[name=description]').fill('Updated checklist')
+        sform.locator('textarea[name=markdown]').fill('# Updated\n')
+        sform.locator('[type=submit]').click()
+        expect(sform).to_be_hidden()
+        self.assertNotIn('allowedBotIds', self.saved)
+        self.assertIn(('POST', 'skills'), self.requests)
+
+    def test_cursor_plugins_management(self):
+        demo = {
+            'id': 'pstack-demo', 'name': 'pstack-demo', 'displayName': 'PStack Demo Suite', 'version': '2.4.0',
+            'description': 'Whole-package skills and subagents.', 'source': 'api', 'enabled': True, 'installed': False,
+            'current': 'abcdef1234569999', 'previous': '1122334455667788',
+            'installPath': '/data/host-data/plugins/cursor-plugins/pstack-demo/abcdef123456',
+            'skillCount': 60, 'visibleSkillCount': 2, 'hiddenSkillCount': 58, 'agentCount': 2,
+            'skills': [
+                {'id': 's1', 'name': 'primary-workflow', 'description': 'Main', 'disableModelInvocation': False},
+                {'id': 's2', 'name': 'hidden-helper', 'description': 'Leaf', 'disableModelInvocation': True},
+            ],
+            'agents': [
+                {'name': 'poteto-agent', 'description': 'Worker', 'isBackground': True, 'readonly': False},
+                {'name': 'comment-sicko', 'description': 'Reviewer', 'isBackground': False, 'readonly': True},
+            ],
+        }
+        page = self.start(view='apps', locale='en-US', cursor_plugins=[demo])
+        row = page.locator('[data-cursor-plugin-id=pstack-demo]')
+        for text in ('PStack Demo Suite', 'v2.4.0', 'rev abcdef123456', 'Enabled', 'Removed in client', '60 skills (2 visible / 58 hidden)', '2 subagents', demo['installPath']):
+            expect(row).to_contain_text(text)
+        row.get_by_role('button', name='More actions for PStack Demo Suite').click()
+        with page.expect_response(lambda r: r.request.method == 'PATCH' and r.url.endswith('/cursor-plugins/pstack-demo')):
+            page.get_by_role('menuitem', name='Re-add to clients').click()
+        self.assertEqual(self.saved, {'installed': True})
+        expect(row).not_to_contain_text('Removed in client')
+        row.locator('summary', has_text='Skills (2)').click()
+        row.locator('summary', has_text='Subagents (2)').click()
+        for text in ('hidden-helper', 'Hidden', 'poteto-agent', 'Background', 'comment-sicko', 'Read-only'):
+            expect(row).to_contain_text(text)
+
+        with page.expect_response(lambda r: r.request.method == 'PATCH' and r.url.endswith('/cursor-plugins/pstack-demo')):
+            row.get_by_role('switch').click()
+        self.assertEqual(self.saved, {'enabled': False})
+        expect(row).to_contain_text('Disabled')
+
+        row.get_by_role('button', name='More actions for PStack Demo Suite').click()
+        with page.expect_response(lambda r: r.request.method == 'PATCH' and r.url.endswith('/cursor-plugins/pstack-demo')):
+            page.get_by_role('menuitem', name='Restore previous').click()
+        self.assertEqual(self.saved, {'restore': 'previous'})
+        expect(row).to_contain_text('rev 112233445566')
+
+        with page.expect_response(lambda r: r.request.method == 'POST' and r.url.endswith('/cursor-plugins/sync')):
+            page.locator('#cursor-plugin-sync').click()
+        self.assertEqual(self.cursor_plugin_syncs, 1)
+
+        pkg = json.dumps({'files': [
+            {'path': '.cursor-plugin/plugin.json', 'encoding': 'utf8', 'content': json.dumps({'name': 'new-kit', 'displayName': 'New Kit', 'version': '1.0.0'})},
+            {'path': 'skills/intro/SKILL.md', 'encoding': 'utf8', 'content': '---\nname: intro\ndescription: Intro\n---\n'},
+        ]}).encode('utf-8')
+        with page.expect_response(lambda r: r.request.method == 'POST' and r.url.endswith('/cursor-plugins/preview')):
+            page.locator('#cursor-plugin-json-input').set_input_files({'name': 'new-kit.json', 'mimeType': 'application/json', 'buffer': pkg})
+        preview = page.locator('#cursor-plugin-preview-dialog')
+        for text in ('New Kit', 'New plugin', '2 files'):
+            expect(preview).to_contain_text(text)
+        with page.expect_response(lambda r: r.request.method == 'POST' and r.url.endswith('/cursor-plugins')):
+            page.locator('#cursor-plugin-publish').click()
+        expect(page.locator('[data-cursor-plugin-id=new-kit]')).to_be_visible()
+
+        page.evaluate('''() => {
+            const dt = new DataTransfer();
+            for (const [p, c] of [['dir-kit/.cursor-plugin/plugin.json', '{"name":"dir-kit","displayName":"Dir Kit"}'],
+                                  ['dir-kit/skills/hi/SKILL.md', '---\\nname: hi\\n---\\n'], ['dir-kit/.git/HEAD', 'ref'],
+                                  ['dir-kit/node_modules/a/b.js', '1'], ['dir-kit/.DS_Store', 'x']]) {
+                const f = new File([c], p.split('/').pop()); Object.defineProperty(f, 'webkitRelativePath', { value: p }); dt.items.add(f);
+            }
+            const el = document.querySelector('#cursor-plugin-dir-input'); el.files = dt.files; el.dispatchEvent(new Event('change'));
+        }''')
+        expect(preview).to_contain_text('Dir Kit')
+        self.assertEqual([f['path'] for f in self.cursor_plugin_preview['files']], ['.cursor-plugin/plugin.json', 'skills/hi/SKILL.md'])
+        preview.locator('button[data-close]').first.click()
+
+        row.get_by_role('button', name='More actions for PStack Demo Suite').click()
+        page.get_by_role('menuitem', name='Delete').click()
+        with page.expect_response(lambda r: r.request.method == 'DELETE' and r.url.endswith('/cursor-plugins/pstack-demo')):
+            page.locator('#confirm-accept').click()
+        expect(page.locator('[data-cursor-plugin-id=pstack-demo]')).to_have_count(0)
+
+        zh = self.start(view='apps', locale='zh-CN', cursor_plugins=[demo])
+        expect(zh.locator('#cursor-plugins-section')).to_contain_text('Cursor 插件（.cursor-plugin）')
+        expect(zh.locator('[data-cursor-plugin-id=pstack-demo]')).to_contain_text('客户端已移除')
+        expect(zh.locator('[data-cursor-plugin-id=pstack-demo]')).to_contain_text('共 60 项技能，2 项可见 / 58 项隐藏')
 
 
 if __name__ == '__main__':

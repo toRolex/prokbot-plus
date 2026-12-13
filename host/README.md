@@ -175,7 +175,30 @@ python3 -B bench/bench.py compare --before "$R/BEFORE" --after "$R/AFTER" > "$R/
 
 **按 Bot 限制远端连接器。** 在管理页「应用」里编辑手动添加的远端 MCP 连接器，将「可用 Bot」从「全部 Bot」改为「仅指定的 Bot」，勾选后保存。下个回合起，只有选中的 Bot 及其子 Agent 能看到工具、服务状态和自定义指令并调用工具；不用重启，也不用重新授权。不勾选任何 Bot 表示谁都不能用，新建 Bot 不会自动获准。切回「全部 Bot」即可恢复默认。连接器仍需启用并安装。
 
+**按 Bot 启用/停用共享私有技能与 Host 技能。** 在管理页「技能」里，「私有技能」列出客户端或 Bot 创建的共享私有技能，点「可用 Bot」可按 Bot 勾选启用范围；「Host 技能」里编辑自定义技能也可以单独调整「可用 Bot」（只改范围不产生新版本）。下个回合起，被停用的技能不再进入该 Bot 及其子 Agent 的技能目录和系统提示词，也不会出现在该 Bot 的客户端技能列表里；不用重启 Host。已有与新建技能默认仍对全部 Bot 开放。所有 Bot 仍共用一个 Box，这不是文件隔离。
+
 客户端「已连接的应用」仍是全 Host 管理视图。白名单只保存在这台 Host，不随应用导出；导入的应用包、内置应用和 `mcp.json` 本地 stdio 服务不受此设置影响。所有 Bot 仍共用一个 Box；需要隔离文件、网络或不可信代码时，请拆分 Host。
+
+### 原生 `.cursor-plugin` 插件包（技能与子代理）
+
+除 `grokbot-app` JSON 应用包外，Host 还支持通过管理页、管理接口或命令行直接导入标准 `.cursor-plugin` 目录包（含 `.cursor-plugin/plugin.json`、`skills/`、`agents/` 等目录，兼容 Cursor 插件仓库及本地 Git 检出）：
+
+- **Host 管理页可视化管理**：在管理页「应用」的「Cursor 插件（.cursor-plugin）」分区可以查看已导入插件的版本号、当前修订短哈希、管理员启停与客户端移除状态、技能数（区分可见与隐藏技能）、子代理数与安装路径，折叠展开技能清单（带 `隐藏` 标记）与子代理清单（带 `后台` / `只读` 标记），并直接执行启停、重新添加到客户端、恢复上一版、重新同步、删除，以及通过浏览器目录选择器或 JSON 文件预览后导入（自动忽略 `.git`、`node_modules` 和 `.DS_Store`）。
+- **客户端整包卡片展示**：管理员启用的 `.cursor-plugin` 会以 0 个连接器 + 附带技能的整包卡片出现在桌面端、网页版和 iOS 客户端的「连接应用 → 管理插件和技能 → 已安装」中，不拆散污染「私有技能」列表，也不会进入任何 MCP 服务运行时路径；客户端卸载或重新添加只切换独立的安装状态（`installed`），不会改写管理员停用开关（`enabled`），仅当两者同时为真时才会物化生效。
+- **通过 CLI 或管理接口导入**（按版本保存在 `host-data`，每个插件保留当前和上一版本支持 `--restore previous` 回滚）：
+
+  ```sh
+  node tools/host-admin.mjs cursor-plugin-install --dir /path/to/my-cursor-plugin
+  node tools/host-admin.mjs cursor-plugin-list
+  node tools/host-admin.mjs cursor-plugin-update --id my-plugin --enabled false
+  node tools/host-admin.mjs cursor-plugin-update --id my-plugin --installed true   # 重新添加客户端里移除的插件
+  node tools/host-admin.mjs cursor-plugin-update --id my-plugin --restore previous
+  node tools/host-admin.mjs cursor-plugin-remove --id my-plugin
+  ```
+
+  注意：`--dir` 读取的是执行 `host-admin.mjs` 所在机器上的路径。如果通过 `deploy.py admin` 在容器内执行，`--dir` 指向容器内路径；要直接导入宿主机本地目录，请在宿主机安装 `host/server` 依赖后用 `GROKBOT_URL=<Host 地址> node host/tools/host-admin.mjs cursor-plugin-install --dir <本地目录>` 推送，或直接向 `POST /admin/api/cursor-plugins` 提交 JSON 包。
+- **整包目录保留与隐藏技能**：整包原样物化到 `host-data/plugins/cursor-plugins/<id>/<rev12>/`，并在 `host-data/plugin-skills/cache.json` 注册技能（其余租约、锁与状态文件保存在独立的 `<GROKBOT_DATA_DIR>/cursor-plugins-state/`）。带 `disable-model-invocation: true` 的叶子技能不会暴露在模型自动目录里、也不占 `workflows/` 的 100 条上限，入口技能仍可通过 `../<技能名>/SKILL.md` 或向子代理传递绝对路径直接读取；同机 `compose.memory.yaml` 直接走只读挂载，远端或未挂载 Box 会自动校验同步到 `/home/box/.grokbot-plugins/<id>-<rev12>/`（目录 `0555`、文件 `0444`，同版本后续回合跳过重复哈希；同步失败时记录日志并让本轮不带插件技能继续运行）。
+- **插件子代理**：`plugin.json` 声明的 `agents/*.md` 会按通用机制注册给 Host 上所有 Bot（继承父 Bot 的模型路由，不会覆盖 `executor` 等内置子代理）；带 `permissionMode: readonly` 或 `readonly: true` 的角色自动以只读模式运行，且仅保留只读工具（不含 `Shell`、MCP 调用和文件传输/写入工具）。导入自动跳过 `.git`、`node_modules` 并拒绝符号链接逃逸与无效权限声明。
 
 <a id="common-remote-mcp-urls"></a>
 ### 常见服务的远端 MCP 地址
