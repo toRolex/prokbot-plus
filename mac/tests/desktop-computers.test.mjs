@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { createLocalExec, mergeSandMachines } from '../clients/desktop/local-exec.mjs';
+import { createLocalExec, mergeSandMachines, resolveLocalExecRoot } from '../clients/desktop/local-exec.mjs';
 
 const require = createRequire(import.meta.url);
 
@@ -27,7 +27,7 @@ test('mergeSandMachines maps schema; createLocalExec enforces local-only mutatio
   await mkdir(path.dirname(daemonPath), { recursive: true });
   await writeFile(daemonPath, `const events = [];
     class Provider { constructor(o) { this.o = o; this.providerId = null; } async streamRequests() {}
-      start() { this.providerId = 'p-' + this.o.computerLabel; events.push({ kind: 'start', label: this.o.computerLabel }); }
+      start() { this.providerId = 'p-' + this.o.computerLabel; events.push({ kind: 'start', label: this.o.computerLabel, root: this.o.root }); }
       close() { this.providerId = null; events.push({ kind: 'close', label: this.o.computerLabel }); } }
     module.exports = { events, Provider, ComputerUse: class {}, findComputerHelper: () => null,
       decideLocalUse: () => ({ allow: true }), isLocalUseBlocked: () => false, retireApproval: async () => {}, parseApproval: v => v };`);
@@ -64,4 +64,47 @@ test('mergeSandMachines maps schema; createLocalExec enforces local-only mutatio
   failRemote = true;
   const fb = await exec.handlers.getSandMachines();
   assert.deepEqual([fb.currentMachineRemoved, fb.machines.length, fb.machines[0].isCurrent], [false, 1, true]);
+});
+
+test('createLocalExec uses home directory as local-exec root and honors env overrides', async t => {
+  assert.equal(resolveLocalExecRoot({}, '/Users/example'), '/Users/example');
+  assert.equal(resolveLocalExecRoot({ SAND_AGENT_PROJECT_DIR: ' /tmp/proj ' }, '/Users/example'), path.resolve('/tmp/proj'));
+  assert.equal(
+    resolveLocalExecRoot({ SAND_LOCAL_EXEC_ROOT: '/tmp/override', SAND_AGENT_PROJECT_DIR: '/tmp/proj' }, '/Users/example'),
+    path.resolve('/tmp/override'),
+  );
+
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'local-exec-root-'));
+  const payload = path.join(tmp, 'payload');
+  const profile = path.join(tmp, 'profile');
+  const daemonPath = path.join(payload, 'local-exec-daemon/main.cjs');
+  await mkdir(path.dirname(daemonPath), { recursive: true });
+  await writeFile(daemonPath, `const events = [];
+    class Provider { constructor(o) { this.o = o; this.providerId = null; } async streamRequests() {}
+      start() { this.providerId = 'p-root'; events.push({ kind: 'start', root: this.o.root }); }
+      close() { this.providerId = null; } }
+    module.exports = { events, Provider, ComputerUse: class {}, findComputerHelper: () => null,
+      decideLocalUse: () => ({ allow: true }), isLocalUseBlocked: () => false, retireApproval: async () => {}, parseApproval: v => v };`);
+  t.mock.method(globalThis, 'fetch', async () => new Response('', { headers: { 'content-type': 'text/event-stream' } }));
+  const prevRoot = process.env.SAND_LOCAL_EXEC_ROOT;
+  const prevProj = process.env.SAND_AGENT_PROJECT_DIR;
+  delete process.env.SAND_LOCAL_EXEC_ROOT;
+  delete process.env.SAND_AGENT_PROJECT_DIR;
+  t.after(async () => {
+    if (prevRoot === undefined) delete process.env.SAND_LOCAL_EXEC_ROOT; else process.env.SAND_LOCAL_EXEC_ROOT = prevRoot;
+    if (prevProj === undefined) delete process.env.SAND_AGENT_PROJECT_DIR; else process.env.SAND_AGENT_PROJECT_DIR = prevProj;
+    await rm(tmp, { recursive: true, force: true });
+  });
+
+  const exec = await createLocalExec({
+    payload, profile, config: { deviceId: 'dev2', server: 'https://fixture.invalid', token: 'tok' },
+    command: async () => ({}),
+    request: async () => null,
+    window: { isDestroyed: () => false },
+  });
+  t.after(() => exec.close());
+
+  const { events } = require(daemonPath);
+  assert.equal(events[0]?.root, os.homedir());
+  assert.equal(exec.handlers.getLocalExecutionStatus().root, os.homedir());
 });
