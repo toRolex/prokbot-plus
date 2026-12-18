@@ -93,12 +93,18 @@ export function mergeSandMachines({ currentMachine, remotePayload } = {}) {
   return { machines, currentMachineRemoved: false };
 }
 
+export function resolveLocalExecRoot(env = process.env, home = os.homedir()) {
+  const configured = env.SAND_LOCAL_EXEC_ROOT?.trim() || env.SAND_AGENT_PROJECT_DIR?.trim();
+  return configured ? path.resolve(configured) : home;
+}
+
 export async function createLocalExec({ payload, profile, config, command, request, window }) {
   const original = loadLocalExecDaemon(path.join(payload, 'local-exec-daemon/main.cjs'));
   const directory = path.join(profile, 'local-exec');
   await mkdir(directory, { recursive: true, mode: 0o700 });
-  const root = path.join(directory, 'workspace');
-  await mkdir(root, { recursive: true, mode: 0o700 });
+  const workspace = path.join(directory, 'workspace');
+  await mkdir(workspace, { recursive: true, mode: 0o700 });
+  const root = resolveLocalExecRoot();
   const settingsPath = path.join(directory, 'settings.json');
   const approvalsPath = path.join(directory, 'approvals.json');
   const retirementsPath = path.join(directory, 'retirements.json');
@@ -143,7 +149,7 @@ export async function createLocalExec({ payload, profile, config, command, reque
     approvalsPath, retirementsPath, standingGrantsPath });
   void Promise.allSettled([
     createNativeComputer({ original, profile, enabled: () => permission !== 'never', decideLocalUse }),
-    createCodexBridge({ profile, config, root, enabled: () => permission !== 'never', decideLocalUse }),
+    createCodexBridge({ profile, config, root: workspace, enabled: () => permission !== 'never', decideLocalUse }),
   ]).then(results => {
     const providers = results.filter(result => result.status === 'fulfilled').map(result => result.value);
     if (results[1].status === 'fulfilled') codex = results[1].value;
