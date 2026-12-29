@@ -196,7 +196,12 @@ test('connectors-store & plugin-package validate DCR/manual oauth2 and protect a
       tokenEndpointAuthMethod: 'client_secret_basic', policy: 'public-only',
     }),
   }));
-  for (let i = 0; i < 205; i++) {
+  await store.mutate(data => {
+    for (let i = 0; i < 197; i++) {
+      data.registrations.push(reg(`https://auth-${i}.example.test`, { clientId: `c-${i}`, createdAt: 1000 + i }));
+    }
+  }, { configuration: false });
+  for (let i = 197; i < 205; i++) {
     await store.saveRegistration(reg(`https://auth-${i}.example.test`, { clientId: `c-${i}`, createdAt: 1000 + i }));
   }
   assert.deepEqual(

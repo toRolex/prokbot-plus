@@ -28,7 +28,12 @@ async function stream(t, options) {
 
 test('long and >256KB retained notification backlogs replay completely without closing the stream', async t => {
   const { notifications, replay } = await stream(t), ids = Array.from({ length: 400 }, (_, i) => 'n' + i);
-  for (const id of ids) await notifications.publish({ id, type: 'completed', agentId: 'agent', title: 'Done', body: 'x'.repeat(1500) });
+  const seeded = ids.slice(0, -1).map((id, i) => ({
+    id, type: 'completed', agentId: 'agent', title: 'Done', body: 'x'.repeat(1500),
+    createdAt: new Date(1_700_000_000_000 + i * 1000).toISOString(), deepLink: 'grokbot-local://agent/agent',
+  }));
+  await notifications.store.mutate(s => { s.items = seeded; });
+  await notifications.publish({ id: ids.at(-1), type: 'completed', agentId: 'agent', title: 'Done', body: 'x'.repeat(1500) });
   await replay(ids[0], ids.slice(1), true);
 
   const big = await stream(t, { retain: 1000 });
